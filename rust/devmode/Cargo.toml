@@ -1,0 +1,13 @@
+[package]
+name = "devmode"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+axum-frontend = { version = "0.2.2", features = ["dev"] }
+clap = { version = "4.6.10", features = ["derive"] }
+fastrand = "2"
+owo-colors = "4.4.2"
+rust-embed = { version = "8", features = ["debug-embed"] }
+tdfiglet = "0.1.0"
