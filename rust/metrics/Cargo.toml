@@ -4,10 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+connectrpc = ["dep:connectrpc"]
 tonic = ["dep:http-body", "dep:tonic", "dep:tower"]
 
 [dependencies]
 axum = "0.8"
+connectrpc = { version = "0.9.1", default-features = false, optional = true }
 http-body = { version = "1", optional = true }
 prometheus = { version = "0.14", default-features = false }
 subtle = "2"

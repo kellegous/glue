@@ -2,7 +2,6 @@ use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll, ready},
-    time::Instant,
 };
 
 use axum::http::{HeaderMap, Request, Response};
@@ -13,16 +12,10 @@ use tonic::{
 };
 use tower::{Layer, Service};
 
-use crate::{Metrics, MetricsError};
-
-const SOURCE_HEADER: &str = "x-rpc-source";
-
-fn valid_source(source: &str) -> bool {
-    !source.is_empty()
-        && source
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
+use crate::{
+    Metrics, MetricsError,
+    rpc_metrics::{Observation, SOURCE_HEADER, valid_source},
+};
 
 /// A Tonic client interceptor that sets the RPC source for each call.
 #[derive(Clone)]
@@ -96,34 +89,26 @@ where
     }
 
     fn call(&mut self, request: Request<B>) -> Self::Future {
-        let mut observation = Observation {
-            metrics: self.metrics.clone(),
-            started: Instant::now(),
-            method: request.uri().path().to_owned(),
-            source: request
-                .headers()
-                .get(SOURCE_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .filter(|source| valid_source(source))
-                .unwrap_or("unknown")
-                .to_owned(),
-            finished: false,
-        };
+        let mut observation = Observation::new(
+            self.metrics.clone(),
+            request.uri().path(),
+            request.headers(),
+        );
         let response = self.inner.call(request);
         Box::pin(async move {
             let mut response = match response.await {
                 Ok(response) => response,
                 Err(error) => {
-                    observation.finish(Code::Unknown);
+                    observation.finish(code_label(Code::Unknown));
                     return Err(error);
                 }
             };
             if let Some(code) = status(response.headers()) {
-                observation.finish(code);
+                observation.finish(code_label(code));
                 return Ok(response);
             }
             if response.body().is_end_stream() {
-                observation.finish(Code::Unknown);
+                observation.finish(code_label(Code::Unknown));
                 return Ok(response);
             }
             let inner = std::mem::take(response.body_mut());
@@ -139,53 +124,25 @@ fn status(headers: &HeaderMap) -> Option<Code> {
         .map(|value| Code::from_bytes(value.as_bytes()))
 }
 
-struct Observation {
-    metrics: Metrics,
-    started: Instant,
-    method: String,
-    source: String,
-    finished: bool,
-}
-
-impl Observation {
-    fn finish(&mut self, code: Code) {
-        if self.finished {
-            return;
-        }
-        self.finished = true;
-        let code = match code {
-            Code::Ok => "ok",
-            Code::Cancelled => "canceled",
-            Code::Unknown => "unknown",
-            Code::InvalidArgument => "invalid_argument",
-            Code::DeadlineExceeded => "deadline_exceeded",
-            Code::NotFound => "not_found",
-            Code::AlreadyExists => "already_exists",
-            Code::PermissionDenied => "permission_denied",
-            Code::ResourceExhausted => "resource_exhausted",
-            Code::FailedPrecondition => "failed_precondition",
-            Code::Aborted => "aborted",
-            Code::OutOfRange => "out_of_range",
-            Code::Unimplemented => "unimplemented",
-            Code::Internal => "internal",
-            Code::Unavailable => "unavailable",
-            Code::DataLoss => "data_loss",
-            Code::Unauthenticated => "unauthenticated",
-        };
-        self.metrics
-            .rpc_counts
-            .with_label_values(&[&self.method, code, &self.source])
-            .inc();
-        self.metrics
-            .rpc_durations
-            .with_label_values(&[&self.method, &self.source])
-            .observe(self.started.elapsed().as_secs_f64());
-    }
-}
-
-impl Drop for Observation {
-    fn drop(&mut self) {
-        self.finish(Code::Cancelled);
+fn code_label(code: Code) -> &'static str {
+    match code {
+        Code::Ok => "ok",
+        Code::Cancelled => "canceled",
+        Code::Unknown => "unknown",
+        Code::InvalidArgument => "invalid_argument",
+        Code::DeadlineExceeded => "deadline_exceeded",
+        Code::NotFound => "not_found",
+        Code::AlreadyExists => "already_exists",
+        Code::PermissionDenied => "permission_denied",
+        Code::ResourceExhausted => "resource_exhausted",
+        Code::FailedPrecondition => "failed_precondition",
+        Code::Aborted => "aborted",
+        Code::OutOfRange => "out_of_range",
+        Code::Unimplemented => "unimplemented",
+        Code::Internal => "internal",
+        Code::Unavailable => "unavailable",
+        Code::DataLoss => "data_loss",
+        Code::Unauthenticated => "unauthenticated",
     }
 }
 
@@ -207,13 +164,13 @@ impl HttpBody for ObservedBody {
             Some(Ok(frame)) => {
                 if let Some(trailers) = frame.trailers_ref() {
                     self.observation
-                        .finish(status(trailers).unwrap_or(Code::Unknown));
+                        .finish(code_label(status(trailers).unwrap_or(Code::Unknown)));
                 } else if self.inner.is_end_stream() {
-                    self.observation.finish(Code::Unknown);
+                    self.observation.finish(code_label(Code::Unknown));
                 }
             }
-            Some(Err(error)) => self.observation.finish(error.code()),
-            None => self.observation.finish(Code::Unknown),
+            Some(Err(error)) => self.observation.finish(code_label(error.code())),
+            None => self.observation.finish(code_label(Code::Unknown)),
         }
         Poll::Ready(frame)
     }

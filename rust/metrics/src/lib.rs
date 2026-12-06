@@ -1,4 +1,4 @@
-//! Prometheus request metrics for Axum and, with the `tonic` feature, gRPC.
+//! Prometheus request metrics for Axum, Tonic, and ConnectRPC.
 //!
 //! Assemble the router before installing instrumentation.
 //!
@@ -17,11 +17,17 @@
 //! The default scrape path is `/metrics`. Use [`Metrics::registry`] to register
 //! custom collectors for that endpoint. With Tonic, pass
 //! `metrics.for_rpc()` to `tonic::transport::Server::layer` and use
-//! `metrics::with_source` to build an interceptor for generated clients.
+//! `metrics::with_source` to build an interceptor for generated clients. With the
+//! `connectrpc` feature, install `metrics.for_connectrpc()` with
+//! `ConnectRpcService::with_interceptor` to record unary RPC metrics.
 
+#[cfg(feature = "connectrpc")]
+mod connect;
 mod http;
 #[cfg(feature = "tonic")]
 mod rpc;
+#[cfg(any(feature = "tonic", feature = "connectrpc"))]
+mod rpc_metrics;
 
 pub use http::HttpOptions;
 pub use prometheus;
@@ -74,9 +80,9 @@ pub struct Metrics {
     registry: Registry,
     http_counts: IntCounterVec,
     http_durations: HistogramVec,
-    #[cfg(feature = "tonic")]
+    #[cfg(any(feature = "tonic", feature = "connectrpc"))]
     rpc_counts: IntCounterVec,
-    #[cfg(feature = "tonic")]
+    #[cfg(any(feature = "tonic", feature = "connectrpc"))]
     rpc_durations: HistogramVec,
 }
 
@@ -98,7 +104,7 @@ impl Metrics {
         registry.register(Box::new(http_counts.clone()))?;
         registry.register(Box::new(http_durations.clone()))?;
 
-        #[cfg(feature = "tonic")]
+        #[cfg(any(feature = "tonic", feature = "connectrpc"))]
         let (rpc_counts, rpc_durations) = {
             let counts = IntCounterVec::new(
                 Opts::new("rpc_requests_total", "Total number of RPC requests"),
@@ -120,9 +126,9 @@ impl Metrics {
             registry,
             http_counts,
             http_durations,
-            #[cfg(feature = "tonic")]
+            #[cfg(any(feature = "tonic", feature = "connectrpc"))]
             rpc_counts,
-            #[cfg(feature = "tonic")]
+            #[cfg(any(feature = "tonic", feature = "connectrpc"))]
             rpc_durations,
         })
     }
