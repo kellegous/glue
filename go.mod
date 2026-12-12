@@ -5,6 +5,7 @@ go 1.27.1
 require (
 	connectrpc.com/connect v1.21.0
 	github.com/avast/retry-go/v4 v4.7.0
+	github.com/blang/semver/v4 v4.0.0
 	github.com/fatih/color v1.19.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/kellegous/buildname v0.2.0

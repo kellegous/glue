@@ -14,17 +14,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blang/semver/v4"
 	"github.com/kellegous/buildname"
 
 	"github.com/kellegous/glue/fn"
 )
 
-var vcsInfo string
-
 type Summary struct {
-	SHA        string    `json:"sha"`
-	CommitTime time.Time `json:"commit_time"`
-	Name       string    `json:"name"`
+	Version    semver.Version `json:"version"`
+	SHA        string         `json:"sha"`
+	CommitTime time.Time      `json:"commit_time"`
+	Name       string         `json:"name"`
 }
 
 func (s *Summary) EncodeToString() (string, error) {
@@ -37,12 +37,7 @@ func (s *Summary) EncodeToString() (string, error) {
 }
 
 func ReadSummary() *Summary {
-	s, err := fromBuildInfo()
-	if err == nil {
-		return s
-	}
-
-	s, err = fromLDFlags()
+	s, err := read(debug.ReadBuildInfo)
 	if err == nil {
 		return s
 	}
@@ -50,28 +45,16 @@ func ReadSummary() *Summary {
 	return &Summary{}
 }
 
-func fromLDFlags() (*Summary, error) {
-	j, err := base64.StdEncoding.DecodeString(vcsInfo)
-	if err != nil {
-		return nil, err
-	}
-
-	var s Summary
-	if err := json.Unmarshal(j, &s); err != nil {
-		return nil, err
-	}
-
-	return &s, nil
-}
-
-func fromBuildInfo() (*Summary, error) {
+func read(readBuildInfo func() (*debug.BuildInfo, bool)) (*Summary, error) {
 	var sha string
 	var t time.Time
 
-	bi, ok := debug.ReadBuildInfo()
+	bi, ok := readBuildInfo()
 	if !ok {
 		return nil, fmt.Errorf("unable to read build info")
 	}
+
+	ver, _ := semver.ParseTolerant(bi.Main.Version)
 
 	for _, setting := range bi.Settings {
 		switch setting.Key {
@@ -87,6 +70,7 @@ func fromBuildInfo() (*Summary, error) {
 	}
 
 	return &Summary{
+		Version:    ver,
 		SHA:        sha,
 		CommitTime: t,
 		Name:       buildname.FromVersion(sha),
@@ -129,6 +113,7 @@ func ReadSummaryFromGit(ctx context.Context) (_ *Summary, err error) {
 	}
 
 	return &Summary{
+		// TODO(kellegous): Version is not populated but I would like to get rid of this function anyway.
 		SHA:        sha,
 		CommitTime: time.Unix(t, 0),
 		Name:       buildname.FromVersion(sha),

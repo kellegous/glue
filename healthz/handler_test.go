@@ -49,6 +49,7 @@ func TestNewHandler(t *testing.T) {
 
 			summary := build.ReadSummary()
 			want := map[string]string{
+				"version":     summary.Version.String(),
 				"sha":         summary.SHA,
 				"commit_time": summary.CommitTime.Format(time.RFC3339Nano),
 				"name":        summary.Name,
