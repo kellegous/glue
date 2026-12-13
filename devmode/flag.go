@@ -7,11 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fatih/color"
+
+	"github.com/kellegous/poop"
 
 	"github.com/kellegous/glue/fn"
 )
@@ -42,6 +45,77 @@ func toAppURL(addr string) (string, error) {
 	}
 
 	return fmt.Sprintf("http://%s:%s/", host, port), nil
+}
+
+type Option[T any] struct {
+	v     T
+	valid bool
+}
+
+func (o *Option[T]) GetOr(defaultValue T) T {
+	if o.valid {
+		return o.v
+	}
+	return defaultValue
+}
+
+func someOf[T any](v T) Option[T] {
+	return Option[T]{v: v, valid: true}
+}
+
+func noneOf[T any]() Option[T] {
+	return Option[T]{valid: false}
+}
+
+type StartOptions struct {
+	viteOpts []ViteOption
+	to       io.Writer
+}
+
+type StartOption func(*StartOptions)
+
+func NoBanner() StartOption {
+	return func(o *StartOptions) {
+		o.to = io.Discard
+	}
+}
+
+func WithBannerWriter(w io.Writer) StartOption {
+	return func(o *StartOptions) {
+		o.to = w
+	}
+}
+
+func WithViteOptions(opts ...ViteOption) StartOption {
+	return func(o *StartOptions) {
+		o.viteOpts = append(o.viteOpts, opts...)
+	}
+}
+
+func (f *Flag) MaybeStart(
+	ctx context.Context,
+	addr string,
+	opts ...StartOption,
+) (Option[http.Handler], error) {
+	if !f.IsEnabled() {
+		return noneOf[http.Handler](), nil
+	}
+
+	o := StartOptions{to: os.Stdout}
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	handler, err := AssetsFromVite(ctx, f, o.viteOpts...)
+	if err != nil {
+		return noneOf[http.Handler](), poop.Chain(err)
+	}
+
+	if err := f.ShowBannerWhenReady(ctx, o.to, addr); err != nil {
+		return noneOf[http.Handler](), poop.Chain(err)
+	}
+
+	return someOf(handler), nil
 }
 
 // PrintBanner prints the devmode banner to the writer.
