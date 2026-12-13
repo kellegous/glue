@@ -59,6 +59,13 @@ func (o *Option[T]) GetOr(defaultValue T) T {
 	return defaultValue
 }
 
+func (o *Option[T]) GetOrElse(fn func() (T, error)) (T, error) {
+	if o.valid {
+		return o.v, nil
+	}
+	return fn()
+}
+
 func someOf[T any](v T) Option[T] {
 	return Option[T]{v: v, valid: true}
 }
