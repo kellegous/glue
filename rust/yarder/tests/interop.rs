@@ -1,0 +1,199 @@
+//! Run explicitly with `cargo test -p yarder --test interop -- --ignored`.
+//! Requires Go and permission to bind loopback sockets.
+use std::{
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::Value;
+use tracing_subscriber::prelude::*;
+use yarder::{Client, ErrorCode, SinkConfig, proto::LogReq, rustls};
+
+struct Server {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+    info: Value,
+}
+
+impl Server {
+    fn start(binary: &Path, tls: bool) -> Self {
+        let mut command = Command::new(binary);
+        if tls {
+            command.arg("--tls");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                if tx.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut server = Self {
+            child,
+            lines,
+            info: Value::Null,
+        };
+        server.info = server.next();
+        server
+    }
+
+    fn next(&self) -> Value {
+        let line = self
+            .lines
+            .recv_timeout(Duration::from_secs(15))
+            .expect("Go handler did not respond within 15 seconds");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn config(&self) -> SinkConfig {
+        format!(
+            "yarder+{}?request-timeout=2s",
+            self.info["url"].as_str().unwrap()
+        )
+        .parse()
+        .unwrap()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn request(app: &str) -> LogReq {
+    LogReq {
+        app: app.into(),
+        writer_key: vec![0, 1, 2, 255, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        writer_seq: u64::MAX,
+        data: br#"{"fields":{"message":"hello from Rust","answer":7}}"#.to_vec(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Go and loopback sockets; run with --ignored"]
+async fn interoperates_with_go_over_http_and_https() {
+    let temp = tempfile::tempdir().unwrap();
+    let binary = temp.path().join("yarder-go-server");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = Command::new("go")
+        .current_dir(root)
+        .args(["build", "-o"])
+        .arg(&binary)
+        .arg("./rust/yarder/tests/fixtures/go-server")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Go fixture build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let server = Server::start(&binary, false);
+    let config = server.config();
+    let client = Client::new(&config).unwrap();
+    let original = request("interop");
+    client.log(original.clone()).await.unwrap();
+    let received = server.next();
+    assert_eq!(received["app"], original.app.as_str());
+    assert_eq!(received["writer_seq"].as_u64(), Some(u64::MAX));
+    assert_eq!(
+        received["writer_key"],
+        STANDARD.encode(&original.writer_key)
+    );
+    assert_eq!(received["data"], STANDARD.encode(&original.data));
+    assert_eq!(received["content_type"], "application/proto");
+
+    let error = client.log(request("unavailable")).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert_eq!(server.next()["app"], "unavailable");
+
+    let mut config = config;
+    config.request_timeout = Duration::from_millis(100);
+    let client = Client::new(&config).unwrap();
+    let error = tokio::time::timeout(Duration::from_secs(3), client.log(request("slow")))
+        .await
+        .expect("request timeout was not applied")
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::DeadlineExceeded);
+    assert_eq!(server.next()["app"], "slow");
+
+    let server = Server::start(&binary, true);
+    let config = server.config();
+    // The default trust store must reject the fixture's self-signed certificate.
+    assert!(
+        Client::new(&config)
+            .unwrap()
+            .log(request("untrusted"))
+            .await
+            .is_err()
+    );
+    let cert = STANDARD
+        .decode(server.info["certificate"].as_str().unwrap())
+        .unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(rustls::pki_types::CertificateDer::from(cert))
+        .unwrap();
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let client = Client::with_tls_config(&config, Arc::new(tls)).unwrap();
+    client.log(request("tls-interop")).await.unwrap();
+    assert_eq!(server.next()["app"], "tls-interop");
+
+    // A real tracing event goes through the formatting writer and worker to Go.
+    // TRACE enables transport diagnostics too: the worker must suppress them to
+    // avoid feeding HTTP logs recursively into its own queue.
+    let server = Server::start(&binary, false);
+    let mut config = server.config();
+    config.config.app = "tracing-service".into();
+    let (writer, shutdown) = yarder::connect(Some(&config)).unwrap();
+    let shutdown = shutdown.unwrap();
+    let statistics = shutdown.statistics();
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::filter::LevelFilter::TRACE)
+        .with(tracing_subscriber::fmt::layer().json().with_test_writer())
+        .with(writer.map(|writer| tracing_subscriber::fmt::layer().json().with_writer(writer)))
+        .try_init()
+        .unwrap();
+    {
+        let span = tracing::info_span!("request", request_id = 42);
+        let _entered = span.enter();
+        tracing::info!(answer = 7, "hello from tracing");
+    }
+    shutdown.shutdown_async().await.unwrap();
+    let received = server.next();
+    assert_eq!(received["app"], "tracing-service");
+    assert_eq!(received["writer_seq"], 1);
+    let json = STANDARD.decode(received["data"].as_str().unwrap()).unwrap();
+    let event: Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(event["fields"]["message"], "hello from tracing");
+    assert_eq!(event["fields"]["answer"], 7);
+    assert_eq!(event["span"]["request_id"], 42);
+    let stats = statistics.snapshot();
+    assert_eq!(
+        stats.enqueued, 1,
+        "transport diagnostics recursively entered the sink"
+    );
+    assert_eq!(stats.delivered, 1);
+    assert_eq!(stats.failed, 0);
+}
