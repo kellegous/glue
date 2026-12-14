@@ -1,10 +1,10 @@
 //! Run explicitly with `cargo test -p yarder --test interop -- --ignored`.
 //! Requires Go and permission to bind loopback sockets.
 use std::{
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader, Write},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
@@ -12,6 +12,20 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use tracing_subscriber::prelude::*;
 use yarder::{Client, ErrorCode, SinkConfig, proto::LogReq, rustls};
+
+#[derive(Clone, Default)]
+struct LocalOutput(Arc<Mutex<Vec<u8>>>);
+
+impl Write for LocalOutput {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 struct Server {
     child: Child,
@@ -79,7 +93,7 @@ fn request(app: &str) -> LogReq {
         app: app.into(),
         writer_key: vec![0, 1, 2, 255, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         writer_seq: u64::MAX,
-        data: br#"{"fields":{"message":"hello from Rust","answer":7}}"#.to_vec(),
+        data: br#"{"ts":"2026-12-14T12:00:00Z","level":"info","fields":{"message":"hello from Rust","answer":7}}"#.to_vec(),
         ..Default::default()
     }
 }
@@ -117,6 +131,13 @@ async fn interoperates_with_go_over_http_and_https() {
     );
     assert_eq!(received["data"], STANDARD.encode(&original.data));
     assert_eq!(received["content_type"], "application/proto");
+
+    let mut incompatible = request("interop");
+    incompatible.data = br#"{"timestamp":"2026-12-14T12:00:00Z","level":"INFO"}"#.to_vec();
+    let error = client.log(incompatible).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Internal);
+    assert!(error.to_string().contains("log entry is missing time"));
+    server.next();
 
     let error = client.log(request("unavailable")).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::Unavailable);
@@ -169,9 +190,15 @@ async fn interoperates_with_go_over_http_and_https() {
     let (writer, shutdown) = yarder::connect(Some(&config)).unwrap();
     let shutdown = shutdown.unwrap();
     let statistics = shutdown.statistics();
+    let local = LocalOutput::default();
+    let output = local.clone();
     tracing_subscriber::registry()
         .with(tracing_subscriber::filter::LevelFilter::TRACE)
-        .with(tracing_subscriber::fmt::layer().json().with_test_writer())
+        .with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(move || output.clone()),
+        )
         .with(writer.map(|writer| tracing_subscriber::fmt::layer().json().with_writer(writer)))
         .try_init()
         .unwrap();
@@ -179,6 +206,10 @@ async fn interoperates_with_go_over_http_and_https() {
         let span = tracing::info_span!("request", request_id = 42);
         let _entered = span.enter();
         tracing::info!(answer = 7, "hello from tracing");
+        tracing::trace!("trace event");
+        tracing::debug!("debug event");
+        tracing::warn!("warn event");
+        tracing::error!("error event");
     }
     shutdown.shutdown_async().await.unwrap();
     let received = server.next();
@@ -189,11 +220,33 @@ async fn interoperates_with_go_over_http_and_https() {
     assert_eq!(event["fields"]["message"], "hello from tracing");
     assert_eq!(event["fields"]["answer"], 7);
     assert_eq!(event["span"]["request_id"], 42);
+    assert_eq!(event["level"], "info");
+    assert!(event["ts"].is_string());
+    assert!(event.get("timestamp").is_none());
+    for (sequence, level) in [(2, "debug"), (3, "debug"), (4, "warn"), (5, "error")] {
+        let received = server.next();
+        assert_eq!(received["writer_seq"], sequence);
+        let json = STANDARD.decode(received["data"].as_str().unwrap()).unwrap();
+        let event: Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(event["level"], level);
+        assert!(event["ts"].is_string());
+    }
+    let output = local.0.lock().unwrap();
+    let console: Vec<Value> = serde_json::Deserializer::from_slice(&output)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(console.len(), 5);
+    assert!(console[0]["timestamp"].is_string());
+    assert!(console[0].get("ts").is_none());
+    assert_eq!(console[0]["level"], "INFO");
+    assert_eq!(console[1]["level"], "TRACE");
+    assert_eq!(console[0]["fields"], event["fields"]);
     let stats = statistics.snapshot();
     assert_eq!(
-        stats.enqueued, 1,
+        stats.enqueued, 5,
         "transport diagnostics recursively entered the sink"
     );
-    assert_eq!(stats.delivered, 1);
+    assert_eq!(stats.delivered, 5);
     assert_eq!(stats.failed, 0);
 }

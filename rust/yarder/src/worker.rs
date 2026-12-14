@@ -187,8 +187,12 @@ impl Delivery for Worker {
         }
         let failed = self.statistics().snapshot().failed;
         if failed != 0 {
+            let error = self
+                .statistics()
+                .last_error()
+                .unwrap_or_else(|| "unknown delivery error".into());
             return Err(io::Error::other(format!(
-                "Yarder failed to deliver {failed} records"
+                "Yarder failed to deliver {failed} records: {error}"
             )));
         }
         Ok(())
@@ -219,10 +223,26 @@ async fn run(state: &State, options: &SinkConfig, client: impl Transport) {
             (queue.records.pop_front(), queue.closed)
         };
         if let Some(record) = record {
+            let record = match crate::record::prepare(record) {
+                Ok(record) => record,
+                Err(error) => {
+                    state.statistics.record_error(&error);
+                    state.statistics.0.failed.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+            };
+            if record.data.len() > options.config.max_record_bytes {
+                state
+                    .statistics
+                    .0
+                    .dropped_oversized
+                    .fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             let result = tokio::select! {
                 biased;
                 _ = state.cancel.cancelled() => None,
-                result = deliver(&client, record, options) => Some(result),
+                result = deliver(&client, record, options, &state.statistics) => Some(result),
             };
             match result {
                 Some(Ok(())) => {
@@ -262,6 +282,7 @@ async fn deliver(
     client: &impl Transport,
     record: LogReq,
     options: &SinkConfig,
+    statistics: &Statistics,
 ) -> Result<(), ConnectError> {
     let mut delay = options.base_retry_delay;
     for attempt in 1..=options.retry_limit {
@@ -269,6 +290,9 @@ async fn deliver(
         let result = tokio::time::timeout(options.request_timeout, client.log(record.clone()))
             .await
             .unwrap_or_else(|_| Err(ConnectError::deadline_exceeded("Yarder request timeout")));
+        if let Err(error) = &result {
+            statistics.record_error(error);
+        }
         match result {
             Ok(()) => return Ok(()),
             Err(error) if attempt == options.retry_limit || !retryable(error.code) => {
@@ -367,7 +391,11 @@ mod tests {
     fn record(data: &[u8]) -> Record {
         Record {
             app: "test".into(),
-            data: data.to_vec(),
+            data: serde_json::to_vec(&serde_json::json!({
+                "timestamp": "2026-12-14T12:00:00Z", "level": "INFO",
+                "fields": { "message": String::from_utf8_lossy(data) },
+            }))
+            .unwrap(),
         }
     }
 
@@ -421,10 +449,38 @@ mod tests {
         for (permanent, attempts) in [(false, 3), (true, 1)] {
             let (worker, calls) = start(options(), 10, permanent, None, false);
             worker.enqueue(record(b"one"));
-            assert!(worker.shutdown().is_err());
+            let error = worker.shutdown().unwrap_err().to_string();
+            assert!(
+                error.contains(if permanent { "bad record" } else { "offline" }),
+                "{error}"
+            );
+            assert!(worker.statistics().last_error().is_some());
             assert_eq!(calls.try_iter().count(), attempts);
             assert_eq!(worker.statistics().snapshot().failed, 1);
         }
+    }
+
+    #[test]
+    fn invalid_json_metadata_is_reported_without_sending_a_request() {
+        let (worker, calls) = start(options(), 0, false, None, false);
+        worker.enqueue(Record {
+            app: "test".into(),
+            data: br#"{"level":"INFO","fields":{"message":"missing timestamp"}}"#.to_vec(),
+        });
+        let error = worker.shutdown().unwrap_err().to_string();
+        assert!(
+            error.contains("requires a string timestamp or ts"),
+            "{error}"
+        );
+        assert!(calls.try_recv().is_err());
+        assert_eq!(worker.statistics().snapshot().failed, 1);
+        assert!(
+            worker
+                .statistics()
+                .last_error()
+                .unwrap()
+                .contains("requires a string timestamp or ts")
+        );
     }
 
     #[test]
@@ -454,7 +510,7 @@ mod tests {
     #[test]
     fn drop_cancels_without_draining_and_record_size_is_bounded() {
         let mut config = options();
-        config.config.max_record_bytes = 3;
+        config.config.max_record_bytes = record(b"one").data.len();
         let (worker, calls) = start(config, 0, false, None, true);
         worker.enqueue(record(b"oversized"));
         assert_eq!(worker.statistics().snapshot().dropped_oversized, 1);

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/kellegous/glue/logging/yarder"
@@ -90,6 +91,18 @@ func (s *service) Log(ctx context.Context, req *connect.Request[yarder.LogReq]) 
 	s.mu.Unlock()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	// Match Squelch's Store.Append JSON contract, not just the protobuf wire
+	// format. In particular, tracing's unmodified "timestamp" is insufficient.
+	var entry struct {
+		Time  *time.Time    `json:"ts"`
+		Level zapcore.Level `json:"level"`
+	}
+	if err := json.Unmarshal(req.Msg.Data, &entry); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if entry.Time == nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("log entry is missing time"))
 	}
 	switch req.Msg.App {
 	case "unavailable":

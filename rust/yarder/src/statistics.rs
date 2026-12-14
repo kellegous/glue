@@ -1,5 +1,5 @@
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -10,6 +10,7 @@ pub struct Statistics(pub(crate) Arc<Counters>);
 
 #[derive(Default)]
 pub(crate) struct Counters {
+    pub last_error: Mutex<Option<String>>,
     pub enqueued: AtomicU64,
     pub delivered: AtomicU64,
     pub failed: AtomicU64,
@@ -23,7 +24,8 @@ pub(crate) struct Counters {
 pub struct Snapshot {
     pub enqueued: u64,
     pub delivered: u64,
-    /// Records discarded after a terminal RPC error or exhausted retries.
+    /// Records discarded for invalid JSON metadata, a terminal RPC error, or
+    /// exhausted retries.
     pub failed: u64,
     pub dropped_overflow: u64,
     pub dropped_oversized: u64,
@@ -31,6 +33,32 @@ pub struct Snapshot {
 }
 
 impl Statistics {
+    /// Most recent formatting or RPC error, including its source chain. Retained
+    /// after shutdown and after a subsequent successful retry; reading it never
+    /// emits a log event through the sink.
+    pub fn last_error(&self) -> Option<String> {
+        self.0
+            .last_error
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn record_error(&self, error: &dyn std::error::Error) {
+        let mut message = error.to_string();
+        let mut source = error.source();
+        while let Some(error) = source {
+            message.push_str(": ");
+            message.push_str(&error.to_string());
+            source = error.source();
+        }
+        *self
+            .0
+            .last_error
+            .lock()
+            .unwrap_or_else(|err| err.into_inner()) = Some(message);
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let c = &self.0;
         Snapshot {

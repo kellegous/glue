@@ -31,9 +31,11 @@ tracing_subscriber::registry()
 
 With no flag, no worker, runtime, or network resources are created and the console
 layer continues to work. Each formatting operation becomes one JSON record,
-including event fields and span context. Remote output uses tracing-subscriber's
-JSON schema (timestamp, level, fields, target, span, and spans), not Zap's schema;
-the Yarder wire protocol treats that JSON as opaque bytes.
+including event fields and span context. The built-in worker converts remote
+records to Squelch's required metadata: `timestamp` becomes `ts` and `level` is
+lowercase. `TRACE` maps to Zap's `debug` level. The remaining fields, including
+`fields`, `target`, `span`, and `spans`, are preserved. Existing `ts` values are
+retained. Console output keeps its original tracing-subscriber JSON format.
 
 Retain the optional shutdown handle until HTTP handling and other log producers
 have stopped. Call `shutdown.shutdown()` synchronously or
@@ -91,13 +93,17 @@ Shutdown closes admission and drains accepted records for at most
 No disk spool is used. Delivery is best effort: outages and overflow lose records,
 and retries may duplicate a record if the server accepted an earlier attempt.
 Draining is not a guarantee that all records reached the collector. Shutdown
-returns an error on a drain timeout or failed RPC delivery; drop counters report
+returns an error on a drain timeout, invalid record metadata, or failed RPC delivery; drop counters report
 other losses. Callers choose whether those errors affect the service's exit status.
 
 `Writer::statistics()`, `Shutdown::statistics()`, and `Worker::statistics()` return
 a shared counter handle. Snapshots expose enqueued, delivered, failed,
 dropped-overflow, dropped-oversized, and dropped-shutdown totals. They can feed
 service metrics without emitting recursive log events.
+`Statistics::last_error()` retains the latest formatting or RPC error, including
+its source chain, and can be read while delivery is retrying or after shutdown.
+It remains available if a later retry succeeds. Failed-delivery shutdown errors
+include this detail as well as the failed-record count.
 
 For custom backends, `writer` and `optional_writer` still accept a service-supplied
 `Delivery` implementation.
@@ -119,8 +125,10 @@ the repository layout containing that shared source. For example, from `rust/`:
 PROTOC=../bin/protoc cargo build -p yarder
 ```
 
-The caller supplies `app`, `writer_key`, `writer_seq`, and `data` in `LogReq`.
-`data` is the already formatted event, not a stringified JSON envelope. Keep the
+When using the RPC client directly, the caller supplies `app`, `writer_key`,
+`writer_seq`, and `data` in `LogReq`. `data` must already use the collector's JSON
+schema, including an RFC 3339 `ts` and a Zap-compatible `level`; the low-level
+client sends it unchanged. Keep the
 same key and sequence when retrying a record. The built-in worker owns
 random writer keys, sequence allocation, queues, retries, and draining.
 
@@ -155,5 +163,8 @@ path prefixes, binary fields, full-width sequence numbers, RPC errors, request
 deadlines, rejection of untrusted certificates, and trust of a custom test CA. It
 also sends an actual tracing event through the worker, verifies its fields and
 span context, and checks that transport tracing does not recursively enqueue logs.
+The fixture parses `ts` as a Go `time.Time` and `level` as a Zap level, matching
+Squelch's store validation. It rejects unconverted tracing JSON and accepts all
+five tracing levels after worker normalization, while console JSON stays unchanged.
 Unit tests exercise retry identity, queue overflow, size limits, failed delivery,
 drop cancellation, and shutdown during an outage.

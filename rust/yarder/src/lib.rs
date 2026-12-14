@@ -39,6 +39,7 @@ mod args;
 mod client;
 mod config;
 mod delivery;
+mod record;
 mod statistics;
 mod worker;
 mod writer;
