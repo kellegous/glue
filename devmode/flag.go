@@ -47,82 +47,82 @@ func toAppURL(addr string) (string, error) {
 	return fmt.Sprintf("http://%s:%s/", host, port), nil
 }
 
-type Option[T any] struct {
-	v     T
-	valid bool
-}
-
-func (o *Option[T]) GetOr(defaultValue T) T {
-	if o.valid {
-		return o.v
-	}
-	return defaultValue
-}
-
-func (o *Option[T]) GetOrElse(fn func() (T, error)) (T, error) {
-	if o.valid {
-		return o.v, nil
-	}
-	return fn()
-}
-
-func someOf[T any](v T) Option[T] {
-	return Option[T]{v: v, valid: true}
-}
-
-func noneOf[T any]() Option[T] {
-	return Option[T]{valid: false}
-}
-
-type StartOptions struct {
+type AssetOptions struct {
 	viteOpts []ViteOption
 	to       io.Writer
 }
 
-type StartOption func(*StartOptions)
+type AssetOption func(*AssetOptions)
 
-func NoBanner() StartOption {
-	return func(o *StartOptions) {
+func NoBanner() AssetOption {
+	return func(o *AssetOptions) {
 		o.to = io.Discard
 	}
 }
 
-func WithBannerWriter(w io.Writer) StartOption {
-	return func(o *StartOptions) {
+func WithBannerWriter(w io.Writer) AssetOption {
+	return func(o *AssetOptions) {
 		o.to = w
 	}
 }
 
-func WithViteOptions(opts ...ViteOption) StartOption {
-	return func(o *StartOptions) {
+func WithViteOptions(opts ...ViteOption) AssetOption {
+	return func(o *AssetOptions) {
 		o.viteOpts = append(o.viteOpts, opts...)
 	}
 }
 
-func (f *Flag) MaybeStart(
+type AssetsBuilder struct {
+	fns []func() (http.Handler, error)
+}
+
+func (b *AssetsBuilder) OrElse(fn func() (http.Handler, error)) *AssetsBuilder {
+	b.fns = append(b.fns, fn)
+	return b
+}
+
+func (b *AssetsBuilder) Build() (http.Handler, error) {
+	for _, fn := range b.fns {
+		h, err := fn()
+		if err != nil {
+			return nil, poop.Chain(err)
+		} else if h != nil {
+			return h, nil
+		}
+	}
+	return nil, poop.New("no handler found")
+}
+
+func (f *Flag) GetAssets(
 	ctx context.Context,
 	addr string,
-	opts ...StartOption,
-) (Option[http.Handler], error) {
+	opts ...AssetOption,
+) *AssetsBuilder {
 	if !f.IsEnabled() {
-		return noneOf[http.Handler](), nil
+		return &AssetsBuilder{}
 	}
 
-	o := StartOptions{to: os.Stdout}
+	o := AssetOptions{to: os.Stdout}
 	for _, opt := range opts {
 		opt(&o)
 	}
 
-	handler, err := AssetsFromVite(ctx, f, o.viteOpts...)
-	if err != nil {
-		return noneOf[http.Handler](), poop.Chain(err)
+	fn := func() (http.Handler, error) {
+		handler, err := AssetsFromVite(ctx, f, o.viteOpts...)
+		if err != nil {
+			return nil, poop.Chain(err)
+		}
+
+		if err := f.ShowBannerWhenReady(ctx, o.to, addr); err != nil {
+			return nil, poop.Chain(err)
+		}
+
+		return handler, nil
 	}
 
-	if err := f.ShowBannerWhenReady(ctx, o.to, addr); err != nil {
-		return noneOf[http.Handler](), poop.Chain(err)
+	return &AssetsBuilder{
+		fns: []func() (http.Handler, error){fn},
 	}
-
-	return someOf(handler), nil
 }
 
 // PrintBanner prints the devmode banner to the writer.
