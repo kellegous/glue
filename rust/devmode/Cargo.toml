@@ -10,4 +10,4 @@ clap = { version = "4.6.10", features = ["derive"] }
 fastrand = "2"
 owo-colors = "4.4.2"
 rust-embed = { version = "8", features = ["debug-embed"] }
-tdfiglet = "0.1.0"
+tdfiglet = "0.4.0"
