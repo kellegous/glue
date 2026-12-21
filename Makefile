@@ -16,14 +16,14 @@ clean:
 	rm -rf bin $(GENERATED)
 
 test:
-	go test ./...
+	go test -race ./...
 
-lint: bin/golangci-lint
-	bin/golangci-lint run
+lint:
+	go tool golangci-lint run
 
-fmt: bin/goimports
+fmt:
 	find . -type f -name '*.go' $(foreach file,$(GENERATED),-not -path './$(file)') \
-		-exec bin/goimports -local $(GO_MOD) -w {} +
+		-exec go tool goimports -local $(GO_MOD) -w {} +
 
 validate: generated test lint fmt
 
@@ -50,9 +50,3 @@ bin/protoc-gen-go:
 
 bin/protoc-gen-connect-go:
 	GOBIN="$(CURDIR)/bin" go install connectrpc.com/connect/cmd/protoc-gen-connect-go@$(PROTOC_GEN_CONNECT_GO_VERSION)
-
-bin/golangci-lint: Makefile
-	GOBIN=$(abspath $(dir $@)) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
-
-bin/goimports:
-	GOBIN="$(CURDIR)/bin" go install golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION)
