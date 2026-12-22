@@ -54,7 +54,7 @@ func TestFactoryForRejectsInvalidOptions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, shutdown, err := slog_logging.Setup(t.Context(), []*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
+			_, shutdown, err := slog_logging.Setup([]*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
 			if shutdown != nil {
 				t.Cleanup(func() {
 					if err := shutdown(); err != nil {
@@ -104,7 +104,7 @@ func TestRegisterDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger, shutdown, err := slog_logging.Setup(t.Context(), []*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
+	logger, shutdown, err := slog_logging.Setup([]*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestRegisterDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger, shutdown, err = slog_logging.Setup(t.Context(), []*slog_logging.Sink{overrideSink}, slog_logging.WithSinkRegistry(registry))
+	logger, shutdown, err = slog_logging.Setup([]*slog_logging.Sink{overrideSink}, slog_logging.WithSinkRegistry(registry))
 	if err != nil {
 		t.Fatal(err)
 	}

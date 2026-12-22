@@ -94,7 +94,7 @@ func TestStdioFactory(t *testing.T) {
 				t.Fatalf("ParseSink(%q) error = %v", tt.Input, err)
 			}
 			var output bytes.Buffer
-			handler, err := stdioFactory(&output)(t.Context(), sink)
+			handler, err := stdioFactory(&output)(sink)
 			if tt.Expected.Error != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.Expected.Error) {
 					t.Errorf("stdioFactory(%q) error = %v, want %q", tt.Input, err, tt.Expected.Error)

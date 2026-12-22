@@ -57,7 +57,6 @@ func run(ctx context.Context) (err error) {
 	}
 
 	lg, shutdown, err := slog_logging.Setup(
-		ctx,
 		sinks,
 		slog_logging.WithSinkRegistry(registry),
 	)

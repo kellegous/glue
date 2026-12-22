@@ -1,9 +1,7 @@
 package slog
 
 import (
-	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"sync"
 
@@ -22,11 +20,10 @@ func WithSinkRegistry(r *SinkRegistry) SetupOption {
 	}
 }
 
-// Setup builds a logger and passes a lifecycle context to its sink factories.
-// Canceling ctx signals the sinks to shut down. Call the returned shutdown
-// function to cancel the sink context, wait for handlers that implement
-// io.Closer, and collect their errors. Shutdown is safe to call repeatedly.
-func Setup(ctx context.Context, sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error, error) {
+// Setup builds a logger from the configured sinks. Call the returned shutdown
+// function to close all handlers and collect their errors. Shutdown is safe to
+// call repeatedly.
+func Setup(sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error, error) {
 	var o SetupOptions
 	for _, opt := range opts {
 		opt(&o)
@@ -36,20 +33,16 @@ func Setup(ctx context.Context, sinks []*Sink, opts ...SetupOption) (*slog.Logge
 		o.registry = NewSinkRegistry()
 	}
 
-	handlers := make([]slog.Handler, 0, len(sinks))
-	ctx, cancel := context.WithCancel(ctx)
+	handlers := make([]Handler, 0, len(sinks))
 	shutdown := sync.OnceValue(func() error {
-		cancel()
 		var err error
 		for _, h := range handlers {
-			if closer, ok := h.(io.Closer); ok {
-				err = errors.Join(err, closer.Close())
-			}
+			err = errors.Join(err, h.Close())
 		}
 		return err
 	})
 	for _, s := range sinks {
-		h, err := o.registry.create(ctx, s)
+		h, err := o.registry.create(s)
 		if err != nil {
 			return nil, nil, errors.Join(poop.Chain(err), shutdown())
 		}
@@ -62,6 +55,10 @@ func Setup(ctx context.Context, sinks []*Sink, opts ...SetupOption) (*slog.Logge
 	case 1:
 		return slog.New(handlers[0]), shutdown, nil
 	default:
-		return slog.New(slog.NewMultiHandler(handlers...)), shutdown, nil
+		hs := make([]slog.Handler, len(handlers))
+		for i, h := range handlers {
+			hs[i] = h
+		}
+		return slog.New(slog.NewMultiHandler(hs...)), shutdown, nil
 	}
 }

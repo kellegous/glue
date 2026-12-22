@@ -78,7 +78,7 @@ func parseOptions(base RegisterOptions, q url.Values) (RegisterOptions, error) {
 }
 
 func factoryWith(base RegisterOptions) slog_logging.HandlerFactory {
-	return func(ctx context.Context, s *slog_logging.Sink) (slog.Handler, error) {
+	return func(s *slog_logging.Sink) (slog_logging.Handler, error) {
 		endpoint := s.Params.Get("url")
 		if endpoint == "" {
 			return nil, poop.New("yarder sink requires a url parameter")
@@ -107,14 +107,9 @@ func factoryWith(base RegisterOptions) slog_logging.HandlerFactory {
 		if _, err := rand.Read(w.key[:]); err != nil {
 			return nil, poop.Chain(err)
 		}
-		// Keep deliveries alive until Close finishes draining the queue.
-		w.ctx, w.cancel = context.WithCancel(context.WithoutCancel(ctx))
+		w.ctx, w.cancel = context.WithCancel(context.Background())
 		client := yarder_connect.NewYarderClient(http.DefaultClient, u.String())
-		stop := context.AfterFunc(ctx, func() { _ = w.close() })
-		go func() {
-			defer stop()
-			w.run(client)
-		}()
+		go w.run(client)
 		return &handler{
 			Handler: slog.NewJSONHandler(w, &slog.HandlerOptions{
 				Level:       o.level,

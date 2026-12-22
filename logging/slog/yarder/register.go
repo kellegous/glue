@@ -126,8 +126,7 @@ func Register(r *slog_logging.SinkRegistry, opts ...RegisterOption) error {
 // request-timeout, and level.
 //
 // Each returned handler and all handlers derived from it share a queue and
-// support Sync and Close. Canceling ctx triggers Close. Delivery is best
-// effort, including during a drain.
+// support Sync and Close. Delivery is best effort, including during a drain.
 func FactoryFor(opts ...RegisterOption) slog_logging.HandlerFactory {
 	return factoryWith(defaultRegisterOptions(opts))
 }

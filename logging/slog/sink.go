@@ -1,7 +1,6 @@
 package slog
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"net/url"
@@ -50,8 +49,27 @@ func ParseSink(s string) (*Sink, error) {
 	return &Sink{Name: name, Params: params}, nil
 }
 
-// HandlerFactory receives a context whose cancellation signals sink shutdown.
-type HandlerFactory func(context.Context, *Sink) (slog.Handler, error)
+// Handler is a slog.Handler with a terminal Close method for flushing buffered
+// records and releasing sink resources.
+type Handler interface {
+	slog.Handler
+	Close() error
+}
+
+type nopCloser struct {
+	slog.Handler
+}
+
+func (nopCloser) Close() error {
+	return nil
+}
+
+// NopCloser returns a Handler with a no-op Close method wrapping h.
+func NopCloser(h slog.Handler) Handler {
+	return nopCloser{Handler: h}
+}
+
+type HandlerFactory func(*Sink) (Handler, error)
 
 type SinkRegistry struct {
 	factories map[string]HandlerFactory
@@ -65,12 +83,12 @@ func (r *SinkRegistry) With(name string, f HandlerFactory) *SinkRegistry {
 	return r
 }
 
-func (r *SinkRegistry) create(ctx context.Context, s *Sink) (slog.Handler, error) {
+func (r *SinkRegistry) create(s *Sink) (Handler, error) {
 	f, ok := r.factories[s.Name]
 	if !ok {
 		return nil, poop.Newf("unknown sink: %s", s.Name)
 	}
-	return f(ctx, s)
+	return f(s)
 }
 
 func NewSinkRegistry() *SinkRegistry {
@@ -83,7 +101,7 @@ func NewSinkRegistry() *SinkRegistry {
 }
 
 func stdioFactory(w io.Writer) HandlerFactory {
-	return func(_ context.Context, s *Sink) (slog.Handler, error) {
+	return func(s *Sink) (Handler, error) {
 		l, err := levelFrom(s.Params)
 		if err != nil {
 			return nil, poop.Chain(err)
@@ -92,9 +110,9 @@ func stdioFactory(w io.Writer) HandlerFactory {
 		f := formatFrom(s.Params)
 		switch f {
 		case formatText:
-			return slog.NewTextHandler(w, &slog.HandlerOptions{Level: l}), nil
+			return NopCloser(slog.NewTextHandler(w, &slog.HandlerOptions{Level: l})), nil
 		case formatJSON:
-			return slog.NewJSONHandler(w, &slog.HandlerOptions{Level: l}), nil
+			return NopCloser(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: l})), nil
 		}
 		return nil, poop.Newf("invalid format: %s", f)
 	}

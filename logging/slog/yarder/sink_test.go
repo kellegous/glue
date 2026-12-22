@@ -29,7 +29,7 @@ func TestSetupRejectsNonpositiveRequestTimeout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, shutdown, err := slog_logging.Setup(t.Context(), []*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
+			_, shutdown, err := slog_logging.Setup([]*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
 			if shutdown != nil {
 				t.Cleanup(func() {
 					if err := shutdown(); err != nil {
@@ -65,9 +65,7 @@ func TestFactoryFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.FactoryFor())
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	logger, shutdown, err := slog_logging.Setup(ctx, []*slog_logging.Sink{sink, {Name: "stderr"}}, slog_logging.WithSinkRegistry(registry))
+	logger, shutdown, err := slog_logging.Setup([]*slog_logging.Sink{sink, {Name: "stderr"}}, slog_logging.WithSinkRegistry(registry))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +74,6 @@ func TestFactoryFor(t *testing.T) {
 	logger.Info("filtered")
 	logger.Warn("handled", "elapsed", time.Second)
 	logger.Error("second")
-	cancel()
 	if err := shutdown(); err != nil {
 		t.Fatal(err)
 	}
