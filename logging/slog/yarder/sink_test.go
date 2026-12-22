@@ -22,7 +22,7 @@ import (
 )
 
 func TestSetupRejectsNonpositiveRequestTimeout(t *testing.T) {
-	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
+	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.FactoryFor())
 	for _, timeout := range []string{"0s", "-1s"} {
 		t.Run(timeout, func(t *testing.T) {
 			sink, err := slog_logging.ParseSink("yarder?url=http://localhost&request-timeout=" + timeout)
@@ -44,7 +44,7 @@ func TestSetupRejectsNonpositiveRequestTimeout(t *testing.T) {
 	}
 }
 
-func TestHandlerFactory(t *testing.T) {
+func TestFactoryFor(t *testing.T) {
 	attempts := make(chan *wire.LogReq, 4)
 	rpc := connect.NewUnaryHandler(
 		yarder_connect.YarderLogProcedure,
@@ -64,7 +64,7 @@ func TestHandlerFactory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
+	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.FactoryFor())
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	logger, shutdown, err := slog_logging.Setup(ctx, []*slog_logging.Sink{sink, {Name: "stderr"}}, slog_logging.WithSinkRegistry(registry))

@@ -24,33 +24,17 @@ import (
 	"github.com/kellegous/glue/logging/yarder/yarder_connect"
 )
 
-type options struct {
-	app            string
-	queueSize      int
-	drainTimeout   time.Duration
-	retryLimit     uint
-	baseRetryDelay time.Duration
-	maxRetryDelay  time.Duration
-	requestTimeout time.Duration
-	level          slog.Level
-}
+func parseOptions(base RegisterOptions, q url.Values) (RegisterOptions, error) {
+	o := base
 
-func parseOptions(q url.Values) (options, error) {
-	o := options{
-		app:            q.Get("app"),
-		queueSize:      100,
-		drainTimeout:   time.Minute,
-		retryLimit:     5,
-		baseRetryDelay: 100 * time.Millisecond,
-		maxRetryDelay:  10 * time.Second,
-		requestTimeout: 30 * time.Second,
-		level:          slog.LevelInfo,
+	if v := q.Get("app"); v != "" {
+		o.app = v
 	}
 
 	if v := q.Get("queue-size"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
-			return options{}, poop.Newf("queue-size must be a positive integer: %q", v)
+			return RegisterOptions{}, poop.Newf("queue-size must be a positive integer: %q", v)
 		}
 		o.queueSize = n
 	}
@@ -58,7 +42,7 @@ func parseOptions(q url.Values) (options, error) {
 	if v := q.Get("retry-limit"); v != "" {
 		n, err := strconv.ParseUint(v, 10, strconv.IntSize)
 		if err != nil {
-			return options{}, poop.Chain(err)
+			return RegisterOptions{}, poop.Chain(err)
 		}
 		o.retryLimit = uint(n)
 	}
@@ -75,78 +59,71 @@ func parseOptions(q url.Values) (options, error) {
 		if v := q.Get(setting.name); v != "" {
 			d, err := time.ParseDuration(v)
 			if err != nil {
-				return options{}, poop.ChainWith(err, setting.name)
+				return RegisterOptions{}, poop.ChainWith(err, setting.name)
 			}
 			*setting.value = d
 		}
 	}
 
-	if o.requestTimeout <= 0 {
-		return options{}, poop.New("request-timeout must be positive")
+	if err := o.validate(); err != nil {
+		return RegisterOptions{}, poop.Chain(err)
 	}
 
 	if v := q.Get("level"); v != "" {
 		if err := o.level.UnmarshalText([]byte(v)); err != nil {
-			return options{}, poop.Chain(err)
+			return RegisterOptions{}, poop.Chain(err)
 		}
 	}
 	return o, nil
 }
 
-// HandlerFactory builds a handler for a Yarder HTTP or HTTPS endpoint.
-// Register it as "yarder" in a slog.SinkRegistry and supply the endpoint
-// in the required url parameter. Optional parameters include app, queue-size,
-// drain-timeout, retry-limit, base-retry-delay, max-retry-delay,
-// request-timeout, and level.
-//
-// The returned handler and all handlers derived from it share a queue and
-// support Sync and Close. Canceling ctx triggers Close. Delivery is best
-// effort, including during a drain.
-func HandlerFactory(ctx context.Context, s *slog_logging.Sink) (slog.Handler, error) {
-	endpoint := s.Params.Get("url")
-	if endpoint == "" {
-		return nil, poop.New("yarder sink requires a url parameter")
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return nil, poop.Chain(err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, poop.Newf("invalid Yarder scheme: %q", u.Scheme)
-	}
-	if u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
-		return nil, poop.New("invalid Yarder endpoint URL")
-	}
-	u.ForceQuery = false
+func factoryWith(base RegisterOptions) slog_logging.HandlerFactory {
+	return func(ctx context.Context, s *slog_logging.Sink) (slog.Handler, error) {
+		endpoint := s.Params.Get("url")
+		if endpoint == "" {
+			return nil, poop.New("yarder sink requires a url parameter")
+		}
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return nil, poop.Chain(err)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return nil, poop.Newf("invalid Yarder scheme: %q", u.Scheme)
+		}
+		if u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+			return nil, poop.New("invalid Yarder endpoint URL")
+		}
+		u.ForceQuery = false
 
-	o, err := parseOptions(s.Params)
-	if err != nil {
-		return nil, poop.Chain(err)
+		o, err := parseOptions(base, s.Params)
+		if err != nil {
+			return nil, poop.Chain(err)
+		}
+		w := &writer{
+			options: o,
+			pending: make(chan *yarder.LogReq, o.queueSize),
+			changed: make(chan struct{}, 1),
+		}
+		if _, err := rand.Read(w.key[:]); err != nil {
+			return nil, poop.Chain(err)
+		}
+		// Keep deliveries alive until Close finishes draining the queue.
+		w.ctx, w.cancel = context.WithCancel(context.WithoutCancel(ctx))
+		client := yarder_connect.NewYarderClient(http.DefaultClient, u.String())
+		stop := context.AfterFunc(ctx, func() { _ = w.close() })
+		go func() {
+			defer stop()
+			w.run(client)
+		}()
+		return &handler{
+			Handler: slog.NewJSONHandler(w, &slog.HandlerOptions{
+				Level:       o.level,
+				AddSource:   true,
+				ReplaceAttr: replaceAttr,
+			}),
+			writer: w,
+		}, nil
 	}
-	w := &writer{
-		options: o,
-		pending: make(chan *yarder.LogReq, o.queueSize),
-		changed: make(chan struct{}, 1),
-	}
-	if _, err := rand.Read(w.key[:]); err != nil {
-		return nil, poop.Chain(err)
-	}
-	// Keep deliveries alive until Close finishes draining the queue.
-	w.ctx, w.cancel = context.WithCancel(context.WithoutCancel(ctx))
-	client := yarder_connect.NewYarderClient(http.DefaultClient, u.String())
-	stop := context.AfterFunc(ctx, func() { _ = w.close() })
-	go func() {
-		defer stop()
-		w.run(client)
-	}()
-	return &handler{
-		Handler: slog.NewJSONHandler(w, &slog.HandlerOptions{
-			Level:       o.level,
-			AddSource:   true,
-			ReplaceAttr: replaceAttr,
-		}),
-		writer: w,
-	}, nil
 }
 
 func replaceAttr(groups []string, attr slog.Attr) slog.Attr {
@@ -225,7 +202,7 @@ func (w *writer) close() error {
 }
 
 type writer struct {
-	options options
+	options RegisterOptions
 	ctx     context.Context
 	cancel  context.CancelFunc
 	key     [16]byte

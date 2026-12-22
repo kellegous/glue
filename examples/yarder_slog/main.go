@@ -40,7 +40,10 @@ func run(ctx context.Context) (err error) {
 		return poop.Chain(err)
 	}
 
-	registry := slog_logging.NewSinkRegistry().With("yarder", yarder_slog.HandlerFactory)
+	registry := slog_logging.NewSinkRegistry()
+	if err := yarder_slog.Register(registry, yarder_slog.WithApp("example")); err != nil {
+		return poop.Chain(err)
+	}
 
 	sinks := []*slog_logging.Sink{
 		{Name: "stderr"},
@@ -48,7 +51,6 @@ func run(ctx context.Context) (err error) {
 			Name: "yarder",
 			Params: url.Values{
 				"url":           {"http://" + addr},
-				"app":           {"example"},
 				"drain-timeout": {"3s"},
 			},
 		},
