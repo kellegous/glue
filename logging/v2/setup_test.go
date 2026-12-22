@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -45,9 +46,9 @@ func TestSetup(t *testing.T) {
 			var debug, warn bytes.Buffer
 			outputs := map[string]io.Writer{"debug": &debug, "warn": &warn}
 			var registry SinkRegistry
-			registry.With("buffer", func(s *Sink) (slog.Handler, error) {
-				return stdioFactory(outputs[s.Params.Get("stream")])(s)
-			}).With("broken", func(*Sink) (slog.Handler, error) {
+			registry.With("buffer", func(ctx context.Context, s *Sink) (slog.Handler, error) {
+				return stdioFactory(outputs[s.Params.Get("stream")])(ctx, s)
+			}).With("broken", func(context.Context, *Sink) (slog.Handler, error) {
 				return nil, errors.New("factory failed")
 			})
 
@@ -60,7 +61,7 @@ func TestSetup(t *testing.T) {
 				sinks = append(sinks, sink)
 			}
 
-			logger, err := Setup(sinks, WithSinkRegistry(&registry))
+			logger, shutdown, err := Setup(t.Context(), sinks, WithSinkRegistry(&registry))
 			if tt.Expected.Error != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.Expected.Error) || logger != nil {
 					t.Errorf("Setup() = (%v, %v), want nil logger and error containing %q", logger, err, tt.Expected.Error)
@@ -70,6 +71,10 @@ func TestSetup(t *testing.T) {
 			if err != nil || logger == nil {
 				t.Fatalf("Setup() = (%v, %v), want a logger", logger, err)
 			}
+			defer func() {
+				_ = shutdown()
+			}()
+
 			if tt.Expected.Default {
 				if logger != slog.Default() {
 					t.Error("Setup() did not return the default logger")
@@ -107,10 +112,14 @@ func TestSetup(t *testing.T) {
 func TestSetupBuiltInSinks(t *testing.T) {
 	for _, name := range []string{"stdout", "stderr"} {
 		t.Run(name, func(t *testing.T) {
-			logger, err := Setup([]*Sink{{Name: name}})
+			logger, shutdown, err := Setup(t.Context(), []*Sink{{Name: name}})
 			if err != nil || logger == nil {
 				t.Fatalf("Setup(%q) = (%v, %v), want a logger", name, logger, err)
 			}
+			defer func() {
+				_ = shutdown()
+			}()
+
 			if !logger.Enabled(t.Context(), slog.LevelInfo) {
 				t.Errorf("Setup(%q) logger did not enable INFO", name)
 			}

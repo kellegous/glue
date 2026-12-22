@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/url"
@@ -49,7 +50,8 @@ func ParseSink(s string) (*Sink, error) {
 	return &Sink{Name: name, Params: params}, nil
 }
 
-type HandlerFactory func(*Sink) (slog.Handler, error)
+// HandlerFactory receives a context whose cancellation signals sink shutdown.
+type HandlerFactory func(context.Context, *Sink) (slog.Handler, error)
 
 type SinkRegistry struct {
 	factories map[string]HandlerFactory
@@ -63,12 +65,12 @@ func (r *SinkRegistry) With(name string, f HandlerFactory) *SinkRegistry {
 	return r
 }
 
-func (r *SinkRegistry) create(s *Sink) (slog.Handler, error) {
+func (r *SinkRegistry) create(ctx context.Context, s *Sink) (slog.Handler, error) {
 	f, ok := r.factories[s.Name]
 	if !ok {
 		return nil, poop.Newf("unknown sink: %s", s.Name)
 	}
-	return f(s)
+	return f(ctx, s)
 }
 
 func NewSinkRegistry() *SinkRegistry {
@@ -81,7 +83,7 @@ func NewSinkRegistry() *SinkRegistry {
 }
 
 func stdioFactory(w io.Writer) HandlerFactory {
-	return func(s *Sink) (slog.Handler, error) {
+	return func(_ context.Context, s *Sink) (slog.Handler, error) {
 		l, err := levelFrom(s.Params)
 		if err != nil {
 			return nil, poop.Chain(err)
