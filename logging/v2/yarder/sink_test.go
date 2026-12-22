@@ -21,6 +21,29 @@ import (
 	"github.com/kellegous/glue/logging/yarder/yarder_connect"
 )
 
+func TestSetupRejectsNonpositiveRequestTimeout(t *testing.T) {
+	registry := logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
+	for _, timeout := range []string{"0s", "-1s"} {
+		t.Run(timeout, func(t *testing.T) {
+			sink, err := logging.ParseSink("yarder?url=http://localhost&request-timeout=" + timeout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, shutdown, err := logging.Setup(t.Context(), []*logging.Sink{sink}, logging.WithSinkRegistry(registry))
+			if shutdown != nil {
+				t.Cleanup(func() {
+					if err := shutdown(); err != nil {
+						t.Errorf("shutdown() error = %v", err)
+					}
+				})
+			}
+			if err == nil || !strings.Contains(err.Error(), "request-timeout must be positive") {
+				t.Fatalf("Setup() error = %v, want a nonpositive request-timeout error", err)
+			}
+		})
+	}
+}
+
 func TestHandlerFactory(t *testing.T) {
 	attempts := make(chan *wire.LogReq, 4)
 	rpc := connect.NewUnaryHandler(

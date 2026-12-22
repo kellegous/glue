@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/avast/retry-go/v4"
+
+	"github.com/kellegous/poop"
 
 	logging "github.com/kellegous/glue/logging/v2"
 	"github.com/kellegous/glue/logging/yarder"
@@ -45,20 +46,23 @@ func parseOptions(q url.Values) (options, error) {
 		requestTimeout: 30 * time.Second,
 		level:          slog.LevelInfo,
 	}
+
 	if v := q.Get("queue-size"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
-			return options{}, fmt.Errorf("queue-size must be a positive integer: %q", v)
+			return options{}, poop.Newf("queue-size must be a positive integer: %q", v)
 		}
 		o.queueSize = n
 	}
+
 	if v := q.Get("retry-limit"); v != "" {
 		n, err := strconv.ParseUint(v, 10, strconv.IntSize)
 		if err != nil {
-			return options{}, fmt.Errorf("retry-limit: %w", err)
+			return options{}, poop.Chain(err)
 		}
 		o.retryLimit = uint(n)
 	}
+
 	for _, setting := range []struct {
 		name  string
 		value *time.Duration
@@ -71,14 +75,19 @@ func parseOptions(q url.Values) (options, error) {
 		if v := q.Get(setting.name); v != "" {
 			d, err := time.ParseDuration(v)
 			if err != nil {
-				return options{}, fmt.Errorf("%s: %w", setting.name, err)
+				return options{}, poop.ChainWith(err, setting.name)
 			}
 			*setting.value = d
 		}
 	}
+
+	if o.requestTimeout <= 0 {
+		return options{}, poop.New("request-timeout must be positive")
+	}
+
 	if v := q.Get("level"); v != "" {
 		if err := o.level.UnmarshalText([]byte(v)); err != nil {
-			return options{}, fmt.Errorf("level: %w", err)
+			return options{}, poop.Chain(err)
 		}
 	}
 	return o, nil
@@ -96,23 +105,23 @@ func parseOptions(q url.Values) (options, error) {
 func HandlerFactory(ctx context.Context, s *logging.Sink) (slog.Handler, error) {
 	endpoint := s.Params.Get("url")
 	if endpoint == "" {
-		return nil, errors.New("yarder sink requires a url parameter")
+		return nil, poop.New("yarder sink requires a url parameter")
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, err
+		return nil, poop.Chain(err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("invalid Yarder scheme: %q", u.Scheme)
+		return nil, poop.Newf("invalid Yarder scheme: %q", u.Scheme)
 	}
 	if u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
-		return nil, errors.New("invalid Yarder endpoint URL")
+		return nil, poop.New("invalid Yarder endpoint URL")
 	}
 	u.ForceQuery = false
 
 	o, err := parseOptions(s.Params)
 	if err != nil {
-		return nil, err
+		return nil, poop.Chain(err)
 	}
 	w := &writer{
 		options: o,
@@ -120,7 +129,7 @@ func HandlerFactory(ctx context.Context, s *logging.Sink) (slog.Handler, error) 
 		changed: make(chan struct{}, 1),
 	}
 	if _, err := rand.Read(w.key[:]); err != nil {
-		return nil, err
+		return nil, poop.Chain(err)
 	}
 	// Keep deliveries alive until Close finishes draining the queue.
 	w.ctx, w.cancel = context.WithCancel(context.WithoutCancel(ctx))
@@ -196,12 +205,12 @@ func (h *handler) WithGroup(name string) slog.Handler {
 
 // Sync waits for pending delivery attempts, up to the configured drain timeout.
 func (h *handler) Sync() error {
-	return h.writer.sync()
+	return poop.Chain(h.writer.sync())
 }
 
 // Close stops accepting records and waits for pending delivery attempts.
 func (h *handler) Close() error {
-	return h.writer.close()
+	return poop.Chain(h.writer.close())
 }
 
 func (w *writer) close() error {
@@ -209,7 +218,7 @@ func (w *writer) close() error {
 		w.mu.Lock()
 		w.closed = true
 		w.mu.Unlock()
-		w.closeErr = w.sync()
+		w.closeErr = poop.Chain(w.sync())
 		w.cancel()
 	})
 	return w.closeErr
@@ -237,7 +246,7 @@ func (w *writer) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
-		return 0, io.ErrClosedPipe
+		return 0, poop.Chain(io.ErrClosedPipe)
 	}
 
 	if len(w.pending) == cap(w.pending) {
@@ -275,9 +284,9 @@ func (w *writer) sync() error {
 	case <-drained:
 		return nil
 	case <-timer.C:
-		return errors.New("yarder drain timeout")
+		return poop.New("yarder drain timeout")
 	case <-w.ctx.Done():
-		return w.ctx.Err()
+		return poop.Chain(w.ctx.Err())
 	}
 }
 
@@ -332,7 +341,7 @@ func (w *writer) deliver(client yarder_connect.YarderClient, req *yarder.LogReq)
 			ctx, cancel := context.WithTimeout(w.ctx, w.options.requestTimeout)
 			defer cancel()
 			_, err := client.Log(ctx, connect.NewRequest(req))
-			return err
+			return poop.Chain(err)
 		},
 		retry.Context(w.ctx),
 		retry.Attempts(w.options.retryLimit),
