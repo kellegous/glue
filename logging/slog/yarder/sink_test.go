@@ -15,21 +15,21 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	logging "github.com/kellegous/glue/logging/v2"
-	"github.com/kellegous/glue/logging/v2/yarder"
+	slog_logging "github.com/kellegous/glue/logging/slog"
+	"github.com/kellegous/glue/logging/slog/yarder"
 	wire "github.com/kellegous/glue/logging/yarder"
 	"github.com/kellegous/glue/logging/yarder/yarder_connect"
 )
 
 func TestSetupRejectsNonpositiveRequestTimeout(t *testing.T) {
-	registry := logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
+	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
 	for _, timeout := range []string{"0s", "-1s"} {
 		t.Run(timeout, func(t *testing.T) {
-			sink, err := logging.ParseSink("yarder?url=http://localhost&request-timeout=" + timeout)
+			sink, err := slog_logging.ParseSink("yarder?url=http://localhost&request-timeout=" + timeout)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, shutdown, err := logging.Setup(t.Context(), []*logging.Sink{sink}, logging.WithSinkRegistry(registry))
+			_, shutdown, err := slog_logging.Setup(t.Context(), []*slog_logging.Sink{sink}, slog_logging.WithSinkRegistry(registry))
 			if shutdown != nil {
 				t.Cleanup(func() {
 					if err := shutdown(); err != nil {
@@ -59,15 +59,15 @@ func TestHandlerFactory(t *testing.T) {
 	server := httptest.NewServer(http.StripPrefix("/logs", rpc))
 	defer server.Close()
 
-	sink, err := logging.ParseSink("yarder?url=" + server.URL +
+	sink, err := slog_logging.ParseSink("yarder?url=" + server.URL +
 		"/logs/&app=test&queue-size=2&drain-timeout=3s&retry-limit=2&base-retry-delay=1ms&max-retry-delay=2ms&request-timeout=1s&level=warn")
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
+	registry := slog_logging.NewSinkRegistry().With("yarder", yarder.HandlerFactory)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	logger, shutdown, err := logging.Setup(ctx, []*logging.Sink{sink, {Name: "stderr"}}, logging.WithSinkRegistry(registry))
+	logger, shutdown, err := slog_logging.Setup(ctx, []*slog_logging.Sink{sink, {Name: "stderr"}}, slog_logging.WithSinkRegistry(registry))
 	if err != nil {
 		t.Fatal(err)
 	}

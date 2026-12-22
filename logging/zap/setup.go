@@ -1,4 +1,4 @@
-package logging
+package zap
 
 import (
 	"go.uber.org/zap"

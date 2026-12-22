@@ -19,10 +19,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/kellegous/glue/fn"
-	"github.com/kellegous/glue/logging"
 	"github.com/kellegous/glue/logging/yarder"
 	"github.com/kellegous/glue/logging/yarder/yarder_connect"
-	yarder_zap "github.com/kellegous/glue/logging/yarder/zap"
+	zap_logging "github.com/kellegous/glue/logging/zap"
+	yarder_zap "github.com/kellegous/glue/logging/zap/yarder"
 )
 
 func main() {
@@ -48,8 +48,8 @@ func run(ctx context.Context) (err error) {
 		"drain-timeout": {"3s"},
 	}
 
-	lg, err := logging.Setup(
-		logging.WithOutputPaths(
+	lg, err := zap_logging.Setup(
+		zap_logging.WithOutputPaths(
 			"stderr",
 			fmt.Sprintf("yarder+http://%s?%s", addr, params.Encode()),
 		),

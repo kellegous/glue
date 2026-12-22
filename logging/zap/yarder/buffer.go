@@ -1,4 +1,4 @@
-package zap
+package yarder
 
 type circBuffer[T any] struct {
 	items []T

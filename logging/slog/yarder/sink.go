@@ -19,7 +19,7 @@ import (
 
 	"github.com/kellegous/poop"
 
-	logging "github.com/kellegous/glue/logging/v2"
+	slog_logging "github.com/kellegous/glue/logging/slog"
 	"github.com/kellegous/glue/logging/yarder"
 	"github.com/kellegous/glue/logging/yarder/yarder_connect"
 )
@@ -94,7 +94,7 @@ func parseOptions(q url.Values) (options, error) {
 }
 
 // HandlerFactory builds a handler for a Yarder HTTP or HTTPS endpoint.
-// Register it as "yarder" in a logging.SinkRegistry and supply the endpoint
+// Register it as "yarder" in a slog.SinkRegistry and supply the endpoint
 // in the required url parameter. Optional parameters include app, queue-size,
 // drain-timeout, retry-limit, base-retry-delay, max-retry-delay,
 // request-timeout, and level.
@@ -102,7 +102,7 @@ func parseOptions(q url.Values) (options, error) {
 // The returned handler and all handlers derived from it share a queue and
 // support Sync and Close. Canceling ctx triggers Close. Delivery is best
 // effort, including during a drain.
-func HandlerFactory(ctx context.Context, s *logging.Sink) (slog.Handler, error) {
+func HandlerFactory(ctx context.Context, s *slog_logging.Sink) (slog.Handler, error) {
 	endpoint := s.Params.Get("url")
 	if endpoint == "" {
 		return nil, poop.New("yarder sink requires a url parameter")
