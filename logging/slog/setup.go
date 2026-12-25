@@ -20,6 +20,14 @@ func WithSinkRegistry(r *SinkRegistry) SetupOption {
 	}
 }
 
+func MustSetup(sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error) {
+	l, shutdown, err := Setup(sinks, opts...)
+	if err != nil {
+		panic(err)
+	}
+	return l, shutdown
+}
+
 // Setup builds a logger from the configured sinks. Call the returned shutdown
 // function to close all handlers and collect their errors. Shutdown is safe to
 // call repeatedly.
