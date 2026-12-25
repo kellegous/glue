@@ -40,8 +40,9 @@ func run(ctx context.Context) (err error) {
 	}
 
 	lg, shutdown, err := slog_logging.Setup(
-		sinks.GetOr(slog_logging.DefaultSinks),
+		sinks.Get(),
 		slog_logging.WithSinkRegistry(registry),
+		slog_logging.WithDefaultSinks(slog_logging.DefaultSinks),
 	)
 	if err != nil {
 		return poop.Chain(err)

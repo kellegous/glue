@@ -9,7 +9,8 @@ import (
 )
 
 type SetupOptions struct {
-	registry *SinkRegistry
+	registry     *SinkRegistry
+	defaultSinks func() []*Sink
 }
 
 type SetupOption func(*SetupOptions)
@@ -17,6 +18,12 @@ type SetupOption func(*SetupOptions)
 func WithSinkRegistry(r *SinkRegistry) SetupOption {
 	return func(o *SetupOptions) {
 		o.registry = r
+	}
+}
+
+func WithDefaultSinks(f func() []*Sink) SetupOption {
+	return func(o *SetupOptions) {
+		o.defaultSinks = f
 	}
 }
 
@@ -39,6 +46,10 @@ func Setup(sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error, erro
 
 	if o.registry == nil {
 		o.registry = NewSinkRegistry()
+	}
+
+	if len(sinks) == 0 && o.defaultSinks != nil {
+		sinks = o.defaultSinks()
 	}
 
 	handlers := make([]Handler, 0, len(sinks))

@@ -30,13 +30,6 @@ func (s *Sinks) Get() []*Sink {
 	return s.sinks
 }
 
-func (s *Sinks) GetOr(fn func() []*Sink) []*Sink {
-	if s := s.sinks; len(s) > 0 {
-		return s
-	}
-	return fn()
-}
-
 // Set parses one sink and appends it.
 func (s *Sinks) Set(value string) error {
 	sink, err := ParseSink(value)
