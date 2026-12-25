@@ -73,6 +73,7 @@ func TestStdioFactory(t *testing.T) {
 	type Expected struct {
 		Level slog.Level
 		JSON  bool
+		ANSI  bool
 		Error string
 	}
 
@@ -82,11 +83,16 @@ func TestStdioFactory(t *testing.T) {
 		Expected Expected
 	}{
 		{Name: "default text and info", Input: "stdout", Expected: Expected{Level: slog.LevelInfo}},
-		{Name: "empty options use defaults", Input: "stderr?format=&level=", Expected: Expected{Level: slog.LevelInfo}},
+		{Name: "empty options use defaults", Input: "stderr?format=&level=&color=", Expected: Expected{Level: slog.LevelInfo}},
 		{Name: "explicit text and mixed case level", Input: "stderr?format=text&level=wArN", Expected: Expected{Level: slog.LevelWarn}},
 		{Name: "JSON and level offset", Input: "stdout?format=json&level=INFO%2B2", Expected: Expected{Level: slog.LevelInfo + 2, JSON: true}},
+		{Name: "color always forces ANSI on non-terminal", Input: "stdout?color=always", Expected: Expected{Level: slog.LevelInfo, ANSI: true}},
+		{Name: "color never disables ANSI", Input: "stderr?color=never", Expected: Expected{Level: slog.LevelInfo}},
+		{Name: "color auto uses non-terminal text", Input: "stderr?color=auto", Expected: Expected{Level: slog.LevelInfo}},
 		{Name: "invalid level", Input: "stdout?level=verbose", Expected: Expected{Error: "verbose"}},
 		{Name: "invalid format", Input: "stderr?format=JSON", Expected: Expected{Error: "invalid format"}},
+		{Name: "invalid color", Input: "stdout?color=yes", Expected: Expected{Error: "invalid color"}},
+		{Name: "invalid color with JSON", Input: "stdout?format=json&color=yes", Expected: Expected{Error: "invalid color"}},
 	} {
 		t.Run(tt.Name, func(t *testing.T) {
 			sink, err := ParseSink(tt.Input)
@@ -113,18 +119,127 @@ func TestStdioFactory(t *testing.T) {
 			}
 
 			logger.Log(t.Context(), tt.Expected.Level, "emitted")
+			got := output.String()
 			if tt.Expected.JSON {
 				var record struct {
 					Message string `json:"msg"`
 				}
 				if err := json.Unmarshal(output.Bytes(), &record); err != nil {
-					t.Fatalf("invalid JSON output %q: %v", output.String(), err)
+					t.Fatalf("invalid JSON output %q: %v", got, err)
 				}
 				if record.Message != "emitted" {
 					t.Errorf("JSON message = %q, want emitted", record.Message)
 				}
-			} else if !strings.Contains(output.String(), "msg=emitted") {
-				t.Errorf("text output = %q, want msg=emitted", output.String())
+			} else if tt.Expected.ANSI {
+				if !strings.Contains(got, "emitted") {
+					t.Errorf("tint output = %q, want emitted", got)
+				}
+			} else if !strings.Contains(got, "msg=emitted") {
+				t.Errorf("text output = %q, want msg=emitted", got)
+			}
+			if hasANSI := strings.Contains(got, "\x1b["); hasANSI != tt.Expected.ANSI {
+				t.Errorf("output = %q, has ANSI = %t, want %t", got, hasANSI, tt.Expected.ANSI)
+			}
+		})
+	}
+}
+
+func TestNewTextHandler(t *testing.T) {
+	type Expected struct {
+		Contains []string
+		ANSI     bool
+	}
+
+	for _, tt := range []struct {
+		Name     string
+		Mode     colorMode
+		Terminal bool
+		NoColor  string
+		Term     string
+		Expected Expected
+	}{
+		{
+			Name:     "non-terminal uses slog text format without ANSI",
+			Mode:     colorAuto,
+			Terminal: false,
+			Term:     "xterm-256color",
+			Expected: Expected{Contains: []string{"level=WARN", "msg=emitted"}, ANSI: false},
+		},
+		{
+			Name:     "terminal enables tint colors by default",
+			Mode:     colorAuto,
+			Terminal: true,
+			Term:     "xterm-256color",
+			Expected: Expected{Contains: []string{"WRN", "emitted"}, ANSI: true},
+		},
+		{
+			Name:     "terminal respects NO_COLOR",
+			Mode:     colorAuto,
+			Terminal: true,
+			NoColor:  "1",
+			Term:     "xterm-256color",
+			Expected: Expected{Contains: []string{"WRN", "emitted"}, ANSI: false},
+		},
+		{
+			Name:     "terminal ignores empty NO_COLOR",
+			Mode:     colorAuto,
+			Terminal: true,
+			NoColor:  "",
+			Term:     "xterm-256color",
+			Expected: Expected{Contains: []string{"WRN", "emitted"}, ANSI: true},
+		},
+		{
+			Name:     "terminal respects TERM=dumb",
+			Mode:     colorAuto,
+			Terminal: true,
+			Term:     "dumb",
+			Expected: Expected{Contains: []string{"WRN", "emitted"}, ANSI: false},
+		},
+		{
+			Name:     "color always forces tint ANSI on non-terminal despite NO_COLOR",
+			Mode:     colorAlways,
+			Terminal: false,
+			NoColor:  "1",
+			Term:     "dumb",
+			Expected: Expected{Contains: []string{"WRN", "emitted"}, ANSI: true},
+		},
+		{
+			Name:     "color never disables ANSI on terminal",
+			Mode:     colorNever,
+			Terminal: true,
+			Term:     "xterm-256color",
+			Expected: Expected{Contains: []string{"WRN", "emitted"}, ANSI: false},
+		},
+		{
+			Name:     "color never keeps slog text format on non-terminal",
+			Mode:     colorNever,
+			Terminal: false,
+			Term:     "xterm-256color",
+			Expected: Expected{Contains: []string{"level=WARN", "msg=emitted"}, ANSI: false},
+		},
+	} {
+		t.Run(tt.Name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", tt.NoColor)
+			t.Setenv("TERM", tt.Term)
+
+			var output bytes.Buffer
+			logger := slog.New(newTextHandler(&output, slog.LevelWarn, tt.Mode, tt.Terminal))
+
+			logger.Info("filtered")
+			if output.Len() != 0 {
+				t.Errorf("output below WARN = %q, want empty", output.String())
+				output.Reset()
+			}
+
+			logger.Warn("emitted")
+			got := output.String()
+			for _, want := range tt.Expected.Contains {
+				if !strings.Contains(got, want) {
+					t.Errorf("output = %q, want substring %q", got, want)
+				}
+			}
+			if hasANSI := strings.Contains(got, "\x1b["); hasANSI != tt.Expected.ANSI {
+				t.Errorf("output = %q, has ANSI = %t, want %t", got, hasANSI, tt.Expected.ANSI)
 			}
 		})
 	}

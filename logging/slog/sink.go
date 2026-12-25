@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/kellegous/poop"
+	"github.com/lmittmann/tint"
+	"github.com/mattn/go-isatty"
 )
 
 type Sink struct {
@@ -107,14 +109,64 @@ func stdioFactory(w io.Writer) HandlerFactory {
 			return nil, poop.Chain(err)
 		}
 
+		c, err := colorFrom(s.Params)
+		if err != nil {
+			return nil, poop.Chain(err)
+		}
+
 		f := formatFrom(s.Params)
 		switch f {
 		case formatText:
-			return NopCloser(slog.NewTextHandler(w, &slog.HandlerOptions{Level: l})), nil
+			return NopCloser(newTextHandler(w, l, c, isTerminalWriter(w))), nil
 		case formatJSON:
 			return NopCloser(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: l})), nil
 		}
 		return nil, poop.Newf("invalid format: %s", f)
+	}
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	return ok && isatty.IsTerminal(file.Fd())
+}
+
+func isColorDisabled() bool {
+	return os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb"
+}
+
+func newTextHandler(w io.Writer, level slog.Level, mode colorMode, terminal bool) slog.Handler {
+	if mode == colorAlways {
+		return tint.NewTextHandler(w, &tint.Options{Level: level})
+	}
+	// Keep the existing text format when redirected.
+	if terminal {
+		return tint.NewTextHandler(w, &tint.Options{
+			Level:   level,
+			NoColor: mode == colorNever || isColorDisabled(),
+		})
+	}
+	return slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
+}
+
+type colorMode string
+
+const (
+	colorAuto   colorMode = "auto"
+	colorAlways colorMode = "always"
+	colorNever  colorMode = "never"
+)
+
+func colorFrom(q url.Values) (colorMode, error) {
+	c := q.Get("color")
+	switch colorMode(c) {
+	case "", colorAuto:
+		return colorAuto, nil
+	case colorAlways:
+		return colorAlways, nil
+	case colorNever:
+		return colorNever, nil
+	default:
+		return "", poop.Newf("invalid color: %s", c)
 	}
 }
 
