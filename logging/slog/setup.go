@@ -3,52 +3,60 @@ package slog
 import (
 	"errors"
 	"log/slog"
+	"net/url"
 	"sync"
 
 	"github.com/kellegous/poop"
 )
 
-type SetupOptions struct {
+// Options configures logger construction in [NewLogger] and [Setup].
+type Options struct {
 	registry     *SinkRegistry
 	defaultSinks func() []*Sink
 }
 
-type SetupOption func(*SetupOptions)
+// Option configures [Options] for [NewLogger] and [Setup].
+type Option func(*Options)
 
-func WithSinkRegistry(r *SinkRegistry) SetupOption {
-	return func(o *SetupOptions) {
+// WithSinkRegistry configures the [SinkRegistry] used to construct sink
+// handlers.
+func WithSinkRegistry(r *SinkRegistry) Option {
+	return func(o *Options) {
 		o.registry = r
 	}
 }
 
-func WithDefaultSinks(f func() []*Sink) SetupOption {
-	return func(o *SetupOptions) {
+// WithDefaultSinks configures the fallback sink provider used when no sinks are
+// supplied to [NewLogger] or [Setup].
+func WithDefaultSinks(f func() []*Sink) Option {
+	return func(o *Options) {
 		o.defaultSinks = f
 	}
 }
 
-func MustSetup(sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error) {
-	l, shutdown, err := Setup(sinks, opts...)
-	if err != nil {
-		panic(err)
+// NewLogger builds a logger from sinks without modifying the global default
+// logger. When sinks is empty, it falls back to the configured default sinks
+// (by default, JSON output to stderr). Call the returned shutdown function to
+// close all handlers and collect their errors; shutdown is safe to call
+// repeatedly.
+func NewLogger(sinks []*Sink, opts ...Option) (*slog.Logger, func() error, error) {
+	o := Options{
+		defaultSinks: func() []*Sink {
+			return []*Sink{
+				{
+					Name:   "stderr",
+					Params: url.Values{"format": []string{"json"}},
+				},
+			}
+		},
+		registry: NewSinkRegistry(),
 	}
-	return l, shutdown
-}
 
-// Setup builds a logger from the configured sinks. Call the returned shutdown
-// function to close all handlers and collect their errors. Shutdown is safe to
-// call repeatedly.
-func Setup(sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error, error) {
-	var o SetupOptions
 	for _, opt := range opts {
 		opt(&o)
 	}
 
-	if o.registry == nil {
-		o.registry = NewSinkRegistry()
-	}
-
-	if len(sinks) == 0 && o.defaultSinks != nil {
+	if len(sinks) == 0 {
 		sinks = o.defaultSinks()
 	}
 
@@ -80,4 +88,25 @@ func Setup(sinks []*Sink, opts ...SetupOption) (*slog.Logger, func() error, erro
 		}
 		return slog.New(slog.NewMultiHandler(hs...)), shutdown, nil
 	}
+}
+
+// Setup builds a logger with [NewLogger] and installs it as the global default
+// via [slog.SetDefault]. Call the returned shutdown function to close all
+// handlers and collect their errors; shutdown is safe to call repeatedly.
+func Setup(sinks []*Sink, opts ...Option) (*slog.Logger, func() error, error) {
+	lg, shutdown, err := NewLogger(sinks, opts...)
+	if err != nil {
+		return nil, nil, poop.Chain(err)
+	}
+	slog.SetDefault(lg)
+	return lg, shutdown, nil
+}
+
+// MustSetup is like [Setup] but panics if logger setup fails.
+func MustSetup(sinks []*Sink, opts ...Option) (*slog.Logger, func() error) {
+	l, shutdown, err := Setup(sinks, opts...)
+	if err != nil {
+		panic(err)
+	}
+	return l, shutdown
 }

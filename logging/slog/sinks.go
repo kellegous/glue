@@ -1,7 +1,6 @@
 package slog
 
 import (
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -12,15 +11,8 @@ type Sinks struct {
 	sinks []*Sink
 }
 
-func DefaultSinks() []*Sink {
-	return []*Sink{
-		&Sink{
-			Name:   "stderr",
-			Params: url.Values{"format": []string{"json"}},
-		},
-	}
-}
-
+// NewSinks returns a [Sinks] flag collector initialized with a shallow copy of
+// sinks.
 func NewSinks(sinks ...*Sink) *Sinks {
 	return &Sinks{sinks: slices.Clone(sinks)}
 }

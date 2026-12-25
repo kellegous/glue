@@ -12,7 +12,7 @@ import (
 	"github.com/kellegous/poop"
 
 	"github.com/kellegous/glue/fn"
-	slog_logging "github.com/kellegous/glue/logging/slog"
+	slogging "github.com/kellegous/glue/logging/slog"
 	yarder_slog "github.com/kellegous/glue/logging/slog/yarder"
 )
 
@@ -23,7 +23,7 @@ func main() {
 }
 
 func run(ctx context.Context) (err error) {
-	sinks := slog_logging.NewSinks()
+	sinks := slogging.NewSinks()
 	flag.Var(
 		sinks,
 		"log.to",
@@ -34,15 +34,14 @@ func run(ctx context.Context) (err error) {
 	ctx, done := signal.NotifyContext(ctx, os.Interrupt)
 	defer done()
 
-	registry := slog_logging.NewSinkRegistry()
+	registry := slogging.NewSinkRegistry()
 	if err := yarder_slog.Register(registry, yarder_slog.WithApp("example")); err != nil {
 		return poop.Chain(err)
 	}
 
-	lg, shutdown, err := slog_logging.Setup(
+	lg, shutdown, err := slogging.Setup(
 		sinks.Get(),
-		slog_logging.WithSinkRegistry(registry),
-		slog_logging.WithDefaultSinks(slog_logging.DefaultSinks),
+		slogging.WithSinkRegistry(registry),
 	)
 	if err != nil {
 		return poop.Chain(err)

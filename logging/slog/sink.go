@@ -17,11 +17,15 @@ var (
 	levelKeys  = []string{"level", "lvl"}
 )
 
+// Sink describes a log destination and its optional query-style parameters
+// (for example, "stderr?level=debug&format=json"). It implements [flag.Value]
+// and pflag.Value.
 type Sink struct {
 	Name   string
 	Params url.Values
 }
 
+// Set parses v with [ParseSink] and replaces s with the result.
 func (s *Sink) Set(v string) error {
 	p, err := ParseSink(v)
 	if err != nil {
@@ -31,6 +35,7 @@ func (s *Sink) Set(v string) error {
 	return err
 }
 
+// String formats s as "name" or "name?encoded-params".
 func (s *Sink) String() string {
 	if len(s.Params) == 0 {
 		return s.Name
@@ -38,10 +43,13 @@ func (s *Sink) String() string {
 	return s.Name + "?" + s.Params.Encode()
 }
 
+// Type returns the flag's value type name.
 func (s *Sink) Type() string {
 	return "sink"
 }
 
+// ParseSink parses a sink specification of the form "name" or
+// "name?key=value&..." into a [Sink].
 func ParseSink(s string) (*Sink, error) {
 	name, rest, ok := strings.Cut(s, "?")
 	if !ok {
@@ -76,35 +84,46 @@ func NopCloser(h slog.Handler) Handler {
 	return nopCloser{Handler: h}
 }
 
+// HandlerFactory constructs a [Handler] from a parsed [Sink].
 type HandlerFactory func(*Sink) (Handler, error)
 
+// SinkRegistry maps sink names to [HandlerFactory] constructors.
 type SinkRegistry struct {
 	factories map[string]HandlerFactory
 }
 
+// With registers f under name, replacing any existing factory for that name,
+// and returns r for chaining.
 func (r *SinkRegistry) With(name string, f HandlerFactory) *SinkRegistry {
-	if r.factories == nil {
-		r.factories = make(map[string]HandlerFactory)
-	}
-	r.factories[name] = f
+	r.init().factories[name] = f
 	return r
 }
 
 func (r *SinkRegistry) create(s *Sink) (Handler, error) {
-	f, ok := r.factories[s.Name]
+	f, ok := r.init().factories[s.Name]
 	if !ok {
 		return nil, poop.Newf("unknown sink: %s", s.Name)
 	}
 	return f(s)
 }
 
-func NewSinkRegistry() *SinkRegistry {
-	return &SinkRegistry{
-		factories: map[string]HandlerFactory{
+func (r *SinkRegistry) init() *SinkRegistry {
+	if r.factories == nil {
+		r.factories = map[string]HandlerFactory{
 			"stdout": stdioFactory(os.Stdout),
 			"stderr": stdioFactory(os.Stderr),
-		},
+		}
 	}
+	return r
+}
+
+// NewSinkRegistry returns a [SinkRegistry] pre-populated with built-in "stdout"
+// and "stderr" sinks.
+//
+// Built-in stdio sinks accept "level" (or "lvl"), "format" (or "fmt": "text" or
+// "json"), and "color" ("auto", "always", or "never") parameters.
+func NewSinkRegistry() *SinkRegistry {
+	return &SinkRegistry{}
 }
 
 func stdioFactory(w io.Writer) HandlerFactory {
