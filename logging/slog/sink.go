@@ -158,15 +158,22 @@ func isColorDisabled() bool {
 	return os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb"
 }
 
-func newTextHandler(w io.Writer, level slog.Level, mode colorMode, terminal bool) slog.Handler {
-	if mode == colorAlways {
-		return tint.NewTextHandler(w, &tint.Options{Level: level})
+func colorizeErrors(_ []string, a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindAny {
+		if _, ok := a.Value.Any().(error); ok {
+			return tint.Attr(9, a)
+		}
 	}
-	// Keep the existing text format when redirected.
-	if terminal {
+	return a
+}
+
+func newTextHandler(w io.Writer, level slog.Level, mode colorMode, terminal bool) slog.Handler {
+	if mode == colorAlways || terminal {
 		return tint.NewTextHandler(w, &tint.Options{
-			Level:   level,
-			NoColor: mode == colorNever || isColorDisabled(),
+			Level:       level,
+			ReplaceAttr: colorizeErrors,
+			NoColor: mode != colorAlways &&
+				(mode == colorNever || isColorDisabled()),
 		})
 	}
 	return slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})

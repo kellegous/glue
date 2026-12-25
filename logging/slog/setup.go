@@ -45,7 +45,7 @@ func NewLogger(sinks []*Sink, opts ...Option) (*slog.Logger, func() error, error
 			return []*Sink{
 				{
 					Name:   "stderr",
-					Params: url.Values{"format": []string{"json"}},
+					Params: url.Values{"format": []string{"text"}},
 				},
 			}
 		},
