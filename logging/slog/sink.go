@@ -12,6 +12,11 @@ import (
 	"github.com/mattn/go-isatty"
 )
 
+var (
+	formatKeys = []string{"format", "fmt"}
+	levelKeys  = []string{"level", "lvl"}
+)
+
 type Sink struct {
 	Name   string
 	Params url.Values
@@ -178,21 +183,24 @@ const (
 )
 
 func formatFrom(q url.Values) format {
-	f := q.Get("format")
-	if f == "" {
-		return formatText
+	for _, k := range formatKeys {
+		if f := q.Get(k); f != "" {
+			return format(f)
+		}
 	}
-	return format(f)
+	return formatText
 }
 
 func levelFrom(q url.Values) (slog.Level, error) {
-	v := q.Get("level")
-	if v == "" {
-		return slog.LevelInfo, nil
+	for _, k := range levelKeys {
+		if v := q.Get(k); v != "" {
+			var l slog.Level
+			if err := l.UnmarshalText([]byte(v)); err != nil {
+				return slog.LevelInfo, poop.Chain(err)
+			}
+			return l, nil
+		}
 	}
-	var l slog.Level
-	if err := l.UnmarshalText([]byte(v)); err != nil {
-		return slog.LevelInfo, poop.Chain(err)
-	}
-	return l, nil
+
+	return slog.LevelInfo, nil
 }

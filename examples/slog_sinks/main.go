@@ -23,7 +23,7 @@ func main() {
 }
 
 func run(ctx context.Context) (err error) {
-	sinks := slog_logging.NoSinks()
+	sinks := slog_logging.NewSinks()
 	flag.Var(
 		sinks,
 		"log.to",
@@ -40,7 +40,7 @@ func run(ctx context.Context) (err error) {
 	}
 
 	lg, shutdown, err := slog_logging.Setup(
-		sinks.Get(),
+		sinks.GetOr(slog_logging.DefaultSinks),
 		slog_logging.WithSinkRegistry(registry),
 	)
 	if err != nil {

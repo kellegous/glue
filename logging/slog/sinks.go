@@ -1,6 +1,10 @@
 package slog
 
-import "strings"
+import (
+	"net/url"
+	"slices"
+	"strings"
+)
 
 // Sinks collects one sink per occurrence of a command-line flag.
 // Its zero value collects sinks without a default.
@@ -8,21 +12,29 @@ type Sinks struct {
 	sinks []*Sink
 }
 
-func JustStderr() *Sinks {
-	return &Sinks{sinks: []*Sink{{Name: "stderr"}}}
+func DefaultSinks() []*Sink {
+	return []*Sink{
+		&Sink{
+			Name:   "stderr",
+			Params: url.Values{"format": []string{"json"}},
+		},
+	}
 }
 
-func JustStdout() *Sinks {
-	return &Sinks{sinks: []*Sink{{Name: "stdout"}}}
-}
-
-func NoSinks() *Sinks {
-	return &Sinks{}
+func NewSinks(sinks ...*Sink) *Sinks {
+	return &Sinks{sinks: slices.Clone(sinks)}
 }
 
 // Get returns the configured sinks in command-line order.
 func (s *Sinks) Get() []*Sink {
 	return s.sinks
+}
+
+func (s *Sinks) GetOr(fn func() []*Sink) []*Sink {
+	if s := s.sinks; len(s) > 0 {
+		return s
+	}
+	return fn()
 }
 
 // Set parses one sink and appends it.

@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestNewSinksIndependentAppends(t *testing.T) {
+	defaults := make([]*Sink, 1, 2)
+	defaults[0] = &Sink{Name: "stderr"}
+	first := NewSinks(defaults...)
+	second := NewSinks(defaults...)
+
+	if err := first.Set("stdout?format=json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Set("stdout?level=debug"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := first.String(), "stderr,stdout?format=json"; got != want {
+		t.Errorf("first collector = %q, want %q", got, want)
+	}
+	if got, want := second.String(), "stderr,stdout?level=debug"; got != want {
+		t.Errorf("second collector = %q, want %q", got, want)
+	}
+}
+
 func TestSinksFlag(t *testing.T) {
 	type Expected struct {
 		Sinks  []string
@@ -21,31 +41,33 @@ func TestSinksFlag(t *testing.T) {
 		Expected Expected
 	}{
 		{Name: "zero value", Initial: &Sinks{}},
-		{Name: "no sinks", Initial: NoSinks()},
+		{Name: "no sinks", Initial: NewSinks()},
 		{
-			Name: "stderr only", Initial: JustStderr(),
+			Name: "stderr only", Initial: NewSinks(&Sink{Name: "stderr"}),
 			Expected: Expected{Sinks: []string{"stderr"}, String: "stderr"},
 		},
 		{
-			Name: "stdout only", Initial: JustStdout(),
+			Name: "stdout only", Initial: NewSinks(&Sink{Name: "stdout"}),
 			Expected: Expected{Sinks: []string{"stdout"}, String: "stdout"},
 		},
 		{
-			Name: "explicit sinks append after stderr in order", Initial: JustStderr(),
-			Args: []string{"--log-sink", "stdout?format=json", "--log-sink=stdout?level=debug"},
+			Name:    "explicit sinks append after stderr in order",
+			Initial: NewSinks(&Sink{Name: "stderr"}),
+			Args:    []string{"--log-sink", "stdout?format=json", "--log-sink=stdout?level=debug"},
 			Expected: Expected{
 				Sinks:  []string{"stderr", "stdout?format=json", "stdout?level=debug"},
 				String: "stderr,stdout?format=json,stdout?level=debug",
 			},
 		},
 		{
-			Name: "invalid first sink preserves initial stderr", Initial: JustStderr(),
+			Name:     "invalid first sink preserves initial stderr",
+			Initial:  NewSinks(&Sink{Name: "stderr"}),
 			Args:     []string{"--log-sink=stdout?level=%zz"},
 			Expected: Expected{Sinks: []string{"stderr"}, String: "stderr", Error: true},
 		},
 		{
 			Name:     "invalid later sink preserves earlier values",
-			Initial:  NoSinks(),
+			Initial:  NewSinks(),
 			Args:     []string{"--log-sink=stdout", "--log-sink=stderr?level=%zz"},
 			Expected: Expected{Sinks: []string{"stdout"}, String: "stdout", Error: true},
 		},
