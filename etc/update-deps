@@ -1,7 +1,17 @@
 #!/bin/bash
 
-set -e pipefail
-MODULE=$(go list -m)
-rm -f go.mod go.sum
-go mod init $MODULE
-go mod tidy
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+export GOWORK=off
+
+mod_file=$(go mod edit -print)
+go_version=$(printf '%s\n' "$mod_file" | awk '$1 == "go" { print $2 }')
+toolchain=$(printf '%s\n' "$mod_file" | awk '$1 == "toolchain" { print $2 }')
+
+# Pin the Go version while updating dependencies for packages, tests, and tools.
+go get -u -t ./... tool "go@$go_version"
+go mod tidy -go="$go_version"
+
+# Preserve the toolchain directive, including when it was absent.
+go mod edit -toolchain="${toolchain:-none}"
