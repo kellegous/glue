@@ -1,4 +1,4 @@
-include tools.mk
+PROTOC_VERSION := 36.2
 
 GO_MOD := $(shell go list -m)
 
@@ -45,8 +45,10 @@ logging/yarder/yarder_connect/yarder.connect.go: logging/yarder/yarder.proto bin
 bin/protoc:
 	etc/download-protoc $(PROTOC_VERSION)
 
-bin/protoc-gen-go:
-	GOBIN="$(CURDIR)/bin" go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+bin/protoc-gen-go: go.mod go.sum Makefile
+	mkdir -p $(@D)
+	go build -o $@ google.golang.org/protobuf/cmd/protoc-gen-go
 
-bin/protoc-gen-connect-go:
-	GOBIN="$(CURDIR)/bin" go install connectrpc.com/connect/cmd/protoc-gen-connect-go@$(PROTOC_GEN_CONNECT_GO_VERSION)
+bin/protoc-gen-connect-go: go.mod go.sum Makefile
+	mkdir -p $(@D)
+	go build -o $@ connectrpc.com/connect/cmd/protoc-gen-connect-go
