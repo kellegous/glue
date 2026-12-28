@@ -13,8 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kellegous/glue/fn"
 	"github.com/kellegous/poop"
+
+	"github.com/kellegous/glue/fn"
 )
 
 func main() {
