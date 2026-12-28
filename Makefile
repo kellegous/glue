@@ -46,9 +46,7 @@ bin/protoc:
 	go run ./tools/download-protoc -version $(PROTOC_VERSION) -dest $(@D)
 
 bin/protoc-gen-go: go.mod go.sum Makefile
-	mkdir -p $(@D)
 	go build -o $@ google.golang.org/protobuf/cmd/protoc-gen-go
 
 bin/protoc-gen-connect-go: go.mod go.sum Makefile
-	mkdir -p $(@D)
 	go build -o $@ connectrpc.com/connect/cmd/protoc-gen-connect-go
