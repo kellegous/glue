@@ -8,7 +8,7 @@ name = "tracing"
 required-features = ["clap"]
 
 [[example]]
-name = "sinks"
+name = "yarder-sinks"
 required-features = ["clap"]
 
 [features]

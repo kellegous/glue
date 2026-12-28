@@ -41,8 +41,15 @@ impl FromStr for SinkSpec {
         if name.is_empty() {
             return Err("sink name must not be empty".into());
         }
+        let query = query.as_bytes();
+        for escape in query.split(|&byte| byte == b'%').skip(1) {
+            if !matches!(escape, [first, second, ..] if first.is_ascii_hexdigit() && second.is_ascii_hexdigit())
+            {
+                return Err("invalid percent escape in sink query".into());
+            }
+        }
         let mut options = BTreeMap::new();
-        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        for (key, value) in url::form_urlencoded::parse(query) {
             if options
                 .insert(key.to_string(), value.into_owned())
                 .is_some()
@@ -54,6 +61,30 @@ impl FromStr for SinkSpec {
             name: name.into(),
             options,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SinkSpec;
+
+    #[test]
+    fn rejects_malformed_percent_escapes_in_sink_queries() {
+        for spec in [
+            "yarder?app=svc%ZZ",
+            "yarder?app=svc%",
+            "yarder?app=svc%2",
+            "yarder?ap%G0=svc",
+        ] {
+            assert_eq!(
+                spec.parse::<SinkSpec>().unwrap_err().to_string(),
+                "invalid percent escape in sink query",
+                "{spec}"
+            );
+        }
+
+        let spec: SinkSpec = "yarder?a%70p=svc%25%2f%2F".parse().unwrap();
+        assert_eq!(spec.options()["app"], "svc%//");
     }
 }
 

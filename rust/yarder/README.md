@@ -10,7 +10,7 @@ with a registry from the sibling [`logging` crate](../logging). Run the
 example from the workspace with the `clap` feature enabled.
 
 ```sh
-cargo run -p yarder --example sinks --features clap -- \
+cargo run -p yarder --example yarder-sinks --features clap -- \
   --log.to 'stderr?level=debug&format=text' \
   --log.to 'yarder?url=https://logs.example.com&app=my-service&level=info'
 ```
