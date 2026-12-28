@@ -43,7 +43,7 @@ logging/yarder/yarder_connect/yarder.connect.go: logging/yarder/yarder.proto bin
 		$<
 
 bin/protoc:
-	etc/download-protoc $(PROTOC_VERSION)
+	go run ./tools/download-protoc -version $(PROTOC_VERSION) -dest $(@D)
 
 bin/protoc-gen-go: go.mod go.sum Makefile
 	mkdir -p $(@D)
