@@ -5,6 +5,19 @@ configuration, optional Clap arguments, a formatting writer, a bounded backgroun
 worker, and an async ConnectRPC client. Services retain control of subscriber
 installation and console formatting.
 
+For a repeatable sink list shared with Go services, call `yarder::register`
+with a registry from the sibling [`logging` crate](../logging). Run the
+example from the workspace with the `clap` feature enabled.
+
+```sh
+cargo run -p yarder --example sinks --features clap -- \
+  --log.to 'stderr?level=debug&format=text' \
+  --log.to 'yarder?url=https://logs.example.com&app=my-service&level=info'
+```
+
+Each sink has its own level filter. An explicit list selects all destinations.
+With no flags, the example uses text on stderr at INFO.
+
 Enable CLI support with `yarder = { path = "../yarder", features = ["clap"] }`
 and flatten `yarder::Args` into your service's Clap parser. It adds this optional
 flag:

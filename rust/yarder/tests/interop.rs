@@ -181,6 +181,29 @@ async fn interoperates_with_go_over_http_and_https() {
     client.log(request("tls-interop")).await.unwrap();
     assert_eq!(server.next()["app"], "tls-interop");
 
+    {
+        let server = Server::start(&binary, false);
+        let endpoint = server.info["url"].as_str().unwrap();
+        let spec = format!("yarder?url={endpoint}&level=warn&request-timeout=2s")
+            .parse()
+            .unwrap();
+        let mut registry = logging::SinkRegistry::new();
+        yarder::register(&mut registry, "registered-sink");
+        let (layers, shutdown) = registry.build(&[spec]).unwrap();
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layers), || {
+            tracing::info!("below remote threshold");
+            tracing::warn!("accepted by remote sink");
+        });
+        shutdown.shutdown().unwrap();
+        let received = server.next();
+        assert_eq!(received["app"], "registered-sink");
+        assert_eq!(received["writer_seq"], 1);
+        let data = STANDARD.decode(received["data"].as_str().unwrap()).unwrap();
+        let event: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(event["fields"]["message"], "accepted by remote sink");
+        assert_eq!(event["level"], "warn");
+    }
+
     // A real tracing event goes through the formatting writer and worker to Go.
     // TRACE enables transport diagnostics too: the worker must suppress them to
     // avoid feeding HTTP logs recursively into its own queue.
