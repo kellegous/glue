@@ -200,7 +200,8 @@ async fn interoperates_with_go_over_http_and_https() {
         assert_eq!(received["writer_seq"], 1);
         let data = STANDARD.decode(received["data"].as_str().unwrap()).unwrap();
         let event: Value = serde_json::from_slice(&data).unwrap();
-        assert_eq!(event["fields"]["message"], "accepted by remote sink");
+        assert_eq!(event["msg"], "accepted by remote sink");
+        assert!(event["fields"].get("message").is_none());
         assert_eq!(event["level"], "warn");
     }
 
@@ -240,7 +241,8 @@ async fn interoperates_with_go_over_http_and_https() {
     assert_eq!(received["writer_seq"], 1);
     let json = STANDARD.decode(received["data"].as_str().unwrap()).unwrap();
     let event: Value = serde_json::from_slice(&json).unwrap();
-    assert_eq!(event["fields"]["message"], "hello from tracing");
+    assert_eq!(event["msg"], "hello from tracing");
+    assert!(event["fields"].get("message").is_none());
     assert_eq!(event["fields"]["answer"], 7);
     assert_eq!(event["span"]["request_id"], 42);
     assert_eq!(event["level"], "info");
@@ -264,7 +266,8 @@ async fn interoperates_with_go_over_http_and_https() {
     assert!(console[0].get("ts").is_none());
     assert_eq!(console[0]["level"], "INFO");
     assert_eq!(console[1]["level"], "TRACE");
-    assert_eq!(console[0]["fields"], event["fields"]);
+    assert_eq!(console[0]["fields"]["message"], "hello from tracing");
+    assert_eq!(console[0]["fields"]["answer"], event["fields"]["answer"]);
     let stats = statistics.snapshot();
     assert_eq!(
         stats.enqueued, 5,

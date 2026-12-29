@@ -42,6 +42,14 @@ pub(crate) fn prepare(mut record: LogReq) -> Result<LogReq, ConnectError> {
         }
     };
     event.insert("level".into(), level.into());
+    if !event.contains_key("msg")
+        && let Some(fields) = event
+            .get_mut("fields")
+            .and_then(serde_json::Value::as_object_mut)
+        && let Some(message) = fields.remove("message")
+    {
+        event.insert("msg".into(), message);
+    }
     record.data = serde_json::to_vec(&event).map_err(|err| {
         ConnectError::invalid_argument(format!("invalid Yarder JSON record: {err}"))
     })?;
@@ -51,6 +59,25 @@ pub(crate) fn prepare(mut record: LogReq) -> Result<LogReq, ConnectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn promotes_tracing_message_and_preserves_other_fields() {
+        let data = br#"{"timestamp":"2026-12-14T12:00:00Z","level":"INFO","fields":{"message":"listening","answer":7}}"#;
+        let record = prepare(LogReq {
+            data: data.to_vec(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&record.data).unwrap(),
+            serde_json::json!({
+                "ts": "2026-12-14T12:00:00Z",
+                "level": "info",
+                "msg": "listening",
+                "fields": {"answer": 7}
+            })
+        );
+    }
 
     #[test]
     fn preserves_zap_records_and_rejects_missing_or_invalid_metadata() {
