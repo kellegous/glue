@@ -3,6 +3,8 @@ package fn
 import (
 	"errors"
 	"testing"
+
+	"github.com/kellegous/poop"
 )
 
 func TestWithCare(t *testing.T) {
@@ -51,8 +53,8 @@ func TestWithCare(t *testing.T) {
 			Err: existingErr,
 			Validate: func(t *testing.T, err error) {
 				t.Helper()
-				if !errors.Is(err, existingErr) {
-					t.Fatalf("expected errors.Is(err, %v) to be true", existingErr)
+				if err != existingErr {
+					t.Fatalf("expected the original error %v, got %T (%v)", existingErr, err, err)
 				}
 			},
 		},
@@ -74,13 +76,17 @@ func TestWithCare(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.Name, func(t *testing.T) {
 			t.Parallel()
 
 			err := tt.Err
 			WithCare(tt.Fn, &err)
 			tt.Validate(t, err)
+			if err != nil && err != tt.Err {
+				if _, ok := err.(*poop.ChainedError); !ok {
+					t.Fatalf("expected *poop.ChainedError, got %T", err)
+				}
+			}
 		})
 	}
 }

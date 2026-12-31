@@ -1,9 +1,15 @@
 package fn
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/kellegous/poop"
+)
 
 func WithCare(fn func() error, err *error) {
-	*err = errors.Join(*err, fn())
+	if cErr := fn(); cErr != nil {
+		*err = poop.Chain(errors.Join(*err, cErr))
+	}
 }
 
 func WithAbandon(fn func() error) {
