@@ -9,7 +9,7 @@ require (
 	github.com/fatih/color v1.19.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/kellegous/buildname v0.2.0
-	github.com/kellegous/poop v0.11.0
+	github.com/kellegous/poop v0.12.0
 	github.com/kellegous/tdfiglet v0.5.0
 	github.com/lmittmann/tint v1.2.1
 	github.com/mattn/go-isatty v0.0.24
