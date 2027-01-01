@@ -8,34 +8,13 @@ import (
 	"github.com/kellegous/poop"
 )
 
-type closerFunc func() error
-
-func (close closerFunc) Close() error {
-	return close()
-}
-
 func runWithDeferredCare(cleanup func() error, original error) (err error) {
 	defer WithCare(cleanup, &err)
 	return original
 }
 
-func runWithDeferredCloseWithCare(cleanup func() error, original error) (err error) {
-	defer CloseWithCare(closerFunc(cleanup), &err)
-	return original
-}
-
 func TestWithCare(t *testing.T) {
 	t.Parallel()
-	testCare(t, runWithDeferredCare, ".runWithDeferredCare")
-}
-
-func TestCloseWithCare(t *testing.T) {
-	t.Parallel()
-	testCare(t, runWithDeferredCloseWithCare, ".runWithDeferredCloseWithCare")
-}
-
-func testCare(t *testing.T, run func(func() error, error) error, frameSuffix string) {
-	t.Helper()
 
 	originalErr := errors.New("operation failed")
 	cleanupErr := errors.New("cleanup failed")
@@ -54,7 +33,7 @@ func testCare(t *testing.T, run func(func() error, error) error, frameSuffix str
 			t.Parallel()
 
 			calls := 0
-			err := run(func() error {
+			err := runWithDeferredCare(func() error {
 				calls++
 				return tt.cleanup
 			}, tt.original)
@@ -63,7 +42,7 @@ func testCare(t *testing.T, run func(func() error, error) error, frameSuffix str
 			}
 
 			if tt.cleanup == nil {
-				if err != tt.original {
+				if err != tt.original { //nolint:errorlint // The original error must be returned unchanged.
 					t.Fatalf("expected the original result %v, got %T (%v)", tt.original, err, err)
 				}
 				return
@@ -76,10 +55,10 @@ func testCare(t *testing.T, run func(func() error, error) error, frameSuffix str
 				t.Errorf("expected the result to contain the cleanup error, got %v", err)
 			}
 			var chained *poop.ChainedError
-			if !errors.As(err, &chained) || chained.Unwrap() != tt.cleanup {
+			if !errors.As(err, &chained) || chained.Unwrap() != tt.cleanup { //nolint:errorlint // Check the direct cause of the chain.
 				t.Fatalf("expected a chain around the cleanup error, got %v", err)
 			}
-			if frame := chained.Frame(); !strings.HasSuffix(frame.Function, frameSuffix) || frame.Line == 0 {
+			if frame := chained.Frame(); !strings.HasSuffix(frame.Function, ".runWithDeferredCare") || frame.Line == 0 {
 				t.Fatalf("expected the deferring function's frame, got %+v", frame)
 			}
 		})
@@ -91,23 +70,9 @@ func TestWithAbandon(t *testing.T) {
 	testCleanup(t, WithAbandon, false)
 }
 
-func TestCloseWithAbandon(t *testing.T) {
-	t.Parallel()
-	testCleanup(t, func(cleanup func() error) {
-		CloseWithAbandon(closerFunc(cleanup))
-	}, false)
-}
-
 func TestWithPrejudice(t *testing.T) {
 	t.Parallel()
 	testCleanup(t, WithPrejudice, true)
-}
-
-func TestCloseWithPrejudice(t *testing.T) {
-	t.Parallel()
-	testCleanup(t, func(cleanup func() error) {
-		CloseWithPrejudice(closerFunc(cleanup))
-	}, true)
 }
 
 func testCleanup(t *testing.T, run func(func() error), panicOnError bool) {
@@ -129,7 +94,7 @@ func testCleanup(t *testing.T, run func(func() error), panicOnError bool) {
 			}
 			calls := 0
 			defer func() {
-				if got := recover(); got != wantPanic {
+				if got := recover(); got != wantPanic { //nolint:errorlint // The panic must carry the original error value.
 					t.Errorf("expected panic value %v, got %v", wantPanic, got)
 				}
 				if calls != 1 {

@@ -56,7 +56,7 @@ func run(ctx context.Context) (err error) {
 	if err != nil {
 		return poop.Chain(err)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := http.DefaultClient.Do(req) //nolint:bodyclose // The deferred fn.WithCare calls res.Body.Close.
 	if err != nil {
 		return poop.Chain(err)
 	}

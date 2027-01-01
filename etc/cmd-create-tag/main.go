@@ -59,7 +59,7 @@ func latestTag(ctx context.Context) (version, error) {
 		return version{}, poop.Chain(err)
 	}
 
-	for _, tag := range strings.Fields(string(output)) {
+	for tag := range strings.FieldsSeq(string(output)) {
 		matches := releaseTag.FindStringSubmatch(tag)
 		if matches == nil {
 			continue

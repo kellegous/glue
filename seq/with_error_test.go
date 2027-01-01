@@ -74,7 +74,7 @@ func TestCollectErr(t *testing.T) {
 				t.Errorf("CollectErr() values = %v, expected %v", got, tt.Expected.Values)
 			}
 
-			if err != tt.Expected.Err {
+			if !errors.Is(err, tt.Expected.Err) {
 				t.Errorf("CollectErr() error = %v, expected %v", err, tt.Expected.Err)
 			}
 
@@ -127,7 +127,7 @@ func TestMapErr(t *testing.T) {
 
 			consumed := 0
 			result, err := CollectErr(MapErr(errorSequence(tt.Items, &consumed), tt.Func))
-			if err != tt.Expected.Err {
+			if !errors.Is(err, tt.Expected.Err) {
 				t.Errorf("MapErr() error = %v, expected %v", err, tt.Expected.Err)
 			}
 			if !reflect.DeepEqual(result, tt.Expected.Values) {
@@ -216,7 +216,7 @@ func TestFilterErr(t *testing.T) {
 			t.Parallel()
 			consumed := 0
 			result, err := CollectErr(FilterErr(errorSequence(tt.Items, &consumed), tt.Func))
-			if err != tt.Expected.Err {
+			if !errors.Is(err, tt.Expected.Err) {
 				t.Errorf("FilterErr() error = %v, expected %v", err, tt.Expected.Err)
 			}
 			if !reflect.DeepEqual(result, tt.Expected.Values) {

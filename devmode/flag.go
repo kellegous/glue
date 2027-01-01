@@ -174,7 +174,7 @@ func isAlive(ctx context.Context, url string) (_ bool, err error) {
 		return false, err
 	}
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := http.DefaultClient.Do(req) //nolint:bodyclose // The deferred fn.WithCare calls res.Body.Close.
 	if err != nil {
 		return false, nil
 	}

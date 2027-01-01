@@ -205,12 +205,12 @@ func TestMigrator_Migrate(t *testing.T) {
 
 			err := NewMigrator(db, tt.Migrations).Migrate(ctx)
 
-			switch tt.ExpectedErr {
-			case nil:
+			switch {
+			case tt.ExpectedErr == nil:
 				if err != nil {
 					t.Fatalf("Migrate: %v", err)
 				}
-			case errExpectedAny:
+			case errors.Is(tt.ExpectedErr, errExpectedAny):
 				if err == nil {
 					t.Fatal("Migrate: expected error, got nil")
 				}

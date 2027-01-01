@@ -161,7 +161,7 @@ func TestSetupShutdown(t *testing.T) {
 		if !errors.Is(err1, errFirst) || !errors.Is(err1, errSecond) {
 			t.Fatalf("shutdown() error = %v, want joined %v and %v", err1, errFirst, errSecond)
 		}
-		if err1 != err2 {
+		if err1 != err2 { //nolint:errorlint // Repeated shutdown calls must return the cached error.
 			t.Fatalf("repeated shutdown() returned %v, want %v", err2, err1)
 		}
 		if first.closes != 1 || second.closes != 1 {
